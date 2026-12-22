@@ -1,0 +1,731 @@
+/* Clinic – doctor's app. The WhatsApp assistant books patients by itself;
+ * the doctor sees today's list, answers only the chats that need her, and manages offers. */
+(function () {
+  'use strict';
+
+  const cfg = window.CLINIC_CONFIG || {};
+  const isLive = !!(cfg.supabaseUrl && cfg.supabaseKey);
+  const api = isLive ? window.ClinicApi.SupaApi({ url: cfg.supabaseUrl, key: cfg.supabaseKey }) : window.ClinicApi.DemoApi();
+  window.__api = api; // tests / debugging
+  let Bot = null; const bot = async () => (Bot = Bot || await import('./bot.js'));
+
+  // ------------------------------------------------------------------ constants
+  const SOURCES = {
+    instagram: ['انستغرام', '📸'], snapchat: ['سناب شات', '👻'], tiktok: ['تيك توك', '🎵'], google: ['قوقل', '🔎'],
+    x: ['إكس', '✖️'], referral: ['توصية', '🤝'], walkin: ['زيارة / اتصال', '📞'], whatsapp: ['واتساب', '💬'], other: ['أخرى', '•'],
+  };
+  const APPT = { booked: 'محجوز', confirmed: 'مؤكد ✓', arrived: 'وصلت', done: 'حضرت ✅', no_show: 'ما حضرت', cancelled: 'ملغي' };
+  const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+  const TZ = 'Asia/Riyadh';
+
+  // ------------------------------------------------------------------ helpers
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fTime = new Intl.DateTimeFormat('ar-SA-u-nu-latn', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
+  const fDate = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long' });
+  const fShort = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', { timeZone: TZ, day: 'numeric', month: 'short' });
+  const ymdOf = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(d));
+  const hmOf = (d) => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(d));
+  const today = () => ymdOf(new Date());
+  const addDays = (ymd, n) => { const d = new Date(ymd + 'T12:00:00+03:00'); d.setUTCDate(d.getUTCDate() + n); return ymdOf(d); };
+  const at = (ymd, hm) => new Date(`${ymd}T${hm}:00+03:00`).toISOString();
+  const dayStart = (ymd) => at(ymd, '00:00');
+  const dowOf = (ymd) => new Date(ymd + 'T12:00:00Z').getUTCDay();
+  const money = (n) => Number(n || 0).toLocaleString('en-US') + ' ر.س';
+  const phoneShow = (p) => (p && p.startsWith('966') ? '0' + p.slice(3) : p || '');
+  const nameOf = (c) => (c && (c.name || c.wa_name)) || phoneShow(c && c.phone) || 'بدون اسم';
+  const initials = (c) => (nameOf(c).trim()[0] || '؟');
+  const t12 = (iso) => fTime.format(new Date(iso));
+  function normPhone(raw) {
+    let d = String(raw || '').replace(/[^\d]/g, '');
+    if (d.startsWith('00')) d = d.slice(2);
+    if (/^05\d{8}$/.test(d)) d = '966' + d.slice(1);
+    else if (/^5\d{8}$/.test(d)) d = '966' + d;
+    return d;
+  }
+  function rel(iso) {
+    if (!iso) return '';
+    const s = (Date.now() - new Date(iso).getTime()) / 1000;
+    if (s < 60) return 'الآن';
+    if (s < 3600) return `قبل ${Math.floor(s / 60)} د`;
+    if (ymdOf(iso) === today()) return t12(iso);
+    if (ymdOf(iso) === addDays(today(), -1)) return 'أمس';
+    return fShort.format(new Date(iso));
+  }
+  function dayName(ymd) {
+    if (ymd === today()) return 'اليوم';
+    if (ymd === addDays(today(), 1)) return 'بكرة';
+    if (ymd === addDays(today(), -1)) return 'أمس';
+    return DAYS[dowOf(ymd)];
+  }
+  const windowOpen = (c) => c && c.last_inbound_at && Date.now() - new Date(c.last_inbound_at).getTime() < 24 * 3600 * 1000;
+  function errText(e) {
+    const m = (e && (e.code || e.message)) || '';
+    if (m.includes('DOUBLE_BOOKING')) return 'يوجد موعد آخر في نفس الوقت';
+    if (m === 'WINDOW_CLOSED') return 'مرّ أكثر من 24 ساعة على آخر رسالة من المريضة، استخدمي قالب المتابعة';
+    if (m.includes('contacts_phone_key') || e.code === '23505') return 'رقم الجوال مسجل مسبقاً';
+    if (m.includes('Invalid login')) return 'اسم المستخدم أو كلمة المرور غير صحيحة';
+    if (m === 'NOT_STAFF' || m === 'ADMIN_ONLY') return 'لا تملكين صلاحية لهذا الإجراء';
+    if (m.includes('not connected')) return 'الواتساب غير مربوط بعد (يحتاج إعداد Meta)';
+    return (e && e.message) || 'حدث خطأ';
+  }
+  let toastT;
+  function toast(msg, isErr) {
+    const t = $('#toast');
+    t.textContent = msg; t.className = 'show' + (isErr ? ' err' : '');
+    clearTimeout(toastT); toastT = setTimeout(() => (t.className = ''), isErr ? 4500 : 2500);
+  }
+  function modal(html, onMount, cls = '') {
+    const ov = document.createElement('div');
+    ov.className = 'ov';
+    ov.innerHTML = `<div class="modal ${cls}" role="dialog" aria-modal="true">${html}</div>`;
+    const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); });
+    document.addEventListener('keydown', onKey);
+    $('#modal-root').appendChild(ov);
+    $$('[data-close]', ov).forEach((b) => b.addEventListener('click', close));
+    if (onMount) onMount(ov.firstElementChild, close);
+    return close;
+  }
+  function ask(title, body, okLabel = 'تأكيد') {
+    return new Promise((res) => {
+      modal(`<h2>${esc(title)}</h2><p>${body}</p><div class="acts"><button class="btn pri" data-ok>${esc(okLabel)}</button><button class="btn" data-close>رجوع</button></div>`,
+        (m, close) => { $('[data-ok]', m).onclick = () => { close(); res(true); }; $$('[data-close]', m).forEach((b) => b.addEventListener('click', () => res(false))); });
+    });
+  }
+  async function guard(fn, okMsg) {
+    try { const r = await fn(); if (okMsg) toast(okMsg); return r; } catch (e) { console.error(e); toast(errText(e), true); return undefined; }
+  }
+  const fill = (tpl, c) => String(tpl || '').replace(/\{الاسم\}/g, nameOf(c));
+
+  // ------------------------------------------------------------------ state & reference data
+  const S = { me: null, settings: {}, services: [], quick: [], links: [], hours: [], day: today(), inbox: { tab: 'need', current: null }, report: 'month' };
+  async function loadRef() {
+    const [st, svcs, q, links, hours] = await Promise.all([
+      api.rows('settings'), api.rows('services', { order: ['name'] }), api.rows('quick_replies', { order: ['sort'] }),
+      api.rows('channel_links', { order: ['label'] }), api.rows('work_hours', { order: ['dow'] }),
+    ]);
+    S.settings = Object.fromEntries(st.map((r) => [r.key, r.value]));
+    const hm = (v) => (v ? String(v).slice(0, 5) : null);
+    Object.assign(S, { services: svcs, quick: q, links, hours: hours.map((h) => ({ ...h, open1: hm(h.open1), close1: hm(h.close1), open2: hm(h.open2), close2: hm(h.close2) })) });
+  }
+  const svc = (id) => S.services.find((s) => s.id === id);
+
+  /** free start times for a day, same rules as the WhatsApp assistant */
+  async function freeTimes(day, duration, exceptId) {
+    const B = await bot();
+    const from = dayStart(day), to = dayStart(addDays(day, 1));
+    const [appts, blocks] = await Promise.all([
+      api.rows('appointments', { select: 'id,starts_at,ends_at,status', lt: { starts_at: to }, gt: { ends_at: from } }),
+      api.rows('blocks', { lt: { starts_at: to }, gt: { ends_at: from } }),
+    ]);
+    const busy = [...appts.filter((a) => !['cancelled', 'no_show'].includes(a.status) && a.id !== exceptId), ...blocks];
+    return B.freeSlots({ day, duration, hours: S.hours, busy, step: Number(S.settings.slot_step) || 30, now: new Date(), leadMin: 0 });
+  }
+
+  // ------------------------------------------------------------------ shell & routing
+  const NAV = [['today', '📅', 'المواعيد'], ['inbox', '💬', 'الرسائل'], ['offers', '🔥', 'العروض'], ['patients', '👥', 'المريضات'], ['reports', '📊', 'التقارير'], ['links', '🔗', 'روابط الواتساب'], ['admin', '⚙️', 'الإعدادات']];
+  const MOBILE = ['today', 'inbox', 'offers', 'more'];
+  let need = 0;
+  const route = () => { const [page, id] = (location.hash.replace(/^#/, '') || 'today').split('/'); return { page, id }; };
+  window.addEventListener('hashchange', () => render());
+
+  function shell(page) {
+    const badge = (k) => (k === 'inbox' && need ? `<span class="badge">${need}</span>` : '');
+    const on = (k) => (page === k || (k === 'patients' && page === 'patient') ? 'on' : '');
+    return `<div class="shell">
+      <aside class="side">
+        <div class="brand">${esc(S.settings.clinic_name || 'العيادة')}<small>${S.settings.bot_enabled === 'false' ? '⏸️ الرد التلقائي متوقف' : '🤖 الحجز التلقائي يعمل'}</small></div>
+        ${NAV.map(([k, ic, l]) => `<button class="nav-btn ${on(k)}" data-go="${k}"><span class="ic">${ic}</span>${l}${badge(k)}</button>`).join('')}
+        <div class="grow"></div>
+        ${api.mode === 'demo' ? '<button class="nav-btn sim-btn" data-sim><span class="ic">📱</span>جرّبي كمريضة</button>' : ''}
+        <button class="nav-btn" data-logout><span class="ic">⎋</span>خروج</button>
+      </aside>
+      <main class="main">
+        ${api.mode === 'demo' ? `<div class="demo-bar">نسخة تجريبية ببيانات وهمية. <button class="btn sm acc" data-sim>📱 جرّبي الحجز كمريضة</button><button class="btn sm" data-reset>إعادة البيانات</button></div>` : ''}
+        <div class="page ${page === 'inbox' ? 'inbox-page' : ''}" id="page"></div>
+      </main>
+      <nav class="bottom-nav">${MOBILE.map((k) => {
+        if (k === 'more') return `<button data-more class="${['patients', 'patient', 'reports', 'links', 'admin'].includes(page) ? 'on' : ''}"><span class="ic">☰</span>المزيد</button>`;
+        const [, ic, l] = NAV.find((n) => n[0] === k);
+        return `<button data-go="${k}" class="${on(k)}"><span class="ic">${ic}</span>${l}${badge(k)}</button>`;
+      }).join('')}</nav>
+    </div>`;
+  }
+  function bindShell() {
+    $$('[data-go]').forEach((b) => (b.onclick = () => (location.hash = b.dataset.go)));
+    $('[data-logout]').onclick = logout;
+    const more = $('[data-more]');
+    if (more) more.onclick = () => modal(`<h2>المزيد</h2><div class="more-grid">
+        ${NAV.slice(3).map(([k, ic, l]) => `<button class="btn" data-g="${k}">${ic} ${l}</button>`).join('')}
+        ${api.mode === 'demo' ? '<button class="btn acc" data-g="sim">📱 جرّبي كمريضة</button>' : ''}<button class="btn bad" data-lo>⎋ خروج</button></div>`,
+      (m, close) => { $$('[data-g]', m).forEach((b) => (b.onclick = () => { close(); if (b.dataset.g === 'sim') simulator(); else location.hash = b.dataset.g; })); $('[data-lo]', m).onclick = () => { close(); logout(); }; });
+    $$('[data-sim]').forEach((b) => (b.onclick = simulator));
+    const rs = $('[data-reset]');
+    if (rs) rs.onclick = async () => { if (await ask('إعادة البيانات التجريبية', 'سيتم حذف كل ما أدخلتيه في النسخة التجريبية.')) { api.resetDemo(); await loadRef(); lastPage = null; render(); } };
+  }
+
+  let lastPage = null;
+  async function render() {
+    if (!S.me) return;
+    const { page, id } = route();
+    if (lastPage !== page || !$('#page')) { $('#app').innerHTML = shell(page); bindShell(); lastPage = page; }
+    const el = $('#page');
+    const pages = { today: pageToday, inbox: pageInbox, offers: pageOffers, patients: pagePatients, patient: pagePatient, reports: pageReports, links: pageLinks, admin: pageAdmin };
+    try { await (pages[page] || pageToday)(el, id); } catch (e) { console.error(e); el.innerHTML = `<div class="empty">تعذر التحميل: ${esc(errText(e))}</div>`; }
+  }
+  async function updateNeed() {
+    try {
+      const n = (await api.rows('contacts', { select: 'id', eq: { needs_reply: true } })).length;
+      if (n !== need) {
+        need = n;
+        $$('[data-go="inbox"]').forEach((b) => { let bd = $('.badge', b); if (n && !bd) { bd = document.createElement('span'); bd.className = 'badge'; b.appendChild(bd); } if (bd) { if (n) bd.textContent = n; else bd.remove(); } });
+      }
+    } catch (_) { /* offline */ }
+  }
+
+  // ================================================================== TODAY (the appointment book)
+  async function pageToday(el) {
+    const day = S.day;
+    const list = await api.rows('appointments', { select: '*, contacts(id,name,wa_name,phone,last_inbound_at)', gte: { starts_at: dayStart(day) }, lt: { starts_at: dayStart(addDays(day, 1)) }, order: ['starts_at'] });
+    const liveA = list.filter((a) => a.status !== 'cancelled');
+    const income = liveA.filter((a) => a.status !== 'no_show').reduce((s, a) => s + Number(a.price || 0), 0);
+    const viaBot = liveA.filter((a) => a.booked_via === 'bot').length;
+    const free = await freeTimes(day, 30).catch(() => []);
+    const strip = Array.from({ length: 8 }, (_, i) => addDays(today(), i - 1));
+    const h = S.hours.find((x) => x.dow === dowOf(day));
+    const closed = !h || !h.active;
+    el.innerHTML = `
+      <div class="day-strip">${strip.map((d) => `<button data-day="${d}" class="${d === day ? 'on' : ''}"><b>${dayName(d)}</b><span>${esc(fShort.format(new Date(at(d, '12:00'))))}</span></button>`).join('')}
+        <input type="date" class="in" id="td-date" value="${day}" aria-label="اختيار يوم"></div>
+      <div class="today-h">
+        <div><h1>${esc(fDate.format(new Date(at(day, '12:00'))))}</h1>
+          <div class="muted">${closed ? '🚪 العيادة مغلقة في هذا اليوم' : `${liveA.length} موعد${viaBot ? ` · ${viaBot} حجزن من الواتساب تلقائياً` : ''}${income ? ` · ${money(income)}` : ''}`}</div></div>
+        <button class="btn pri big" id="td-add">＋ موعد</button>
+      </div>
+      ${list.length ? `<div class="book">${list.map((a) => {
+        const s = svc(a.service_id); const c = a.contacts || {};
+        return `<div class="slot st-${a.status}" data-id="${a.id}">
+          <div class="tm">${esc(t12(a.starts_at))}</div>
+          <div class="who"><b>${esc(nameOf(c))}</b>
+            <div class="muted">${esc(s ? s.name : '')}${a.price != null ? ' · ' + money(a.price) : ''}${a.offer_id ? ' · 🔥 عرض' : ''} · ${a.booked_via === 'bot' ? '🤖 واتساب' : '✍️ يدوي'}${a.status === 'confirmed' ? ' · أكّدت الحضور' : ''}</div>
+            ${a.notes ? `<div class="muted">📝 ${esc(a.notes)}</div>` : ''}</div>
+          <div class="st">${['done', 'no_show', 'cancelled'].includes(a.status) ? `<span class="chip st-${a.status}">${APPT[a.status]}</span>`
+            : `<button class="btn sm ok" data-done="${a.id}">✅ حضرت</button><button class="btn sm" data-noshow="${a.id}">ما حضرت</button>`}
+            <button class="icon-btn" data-more-a="${a.id}" aria-label="خيارات">⋯</button></div>
+        </div>`; }).join('')}</div>` : `<div class="empty">${closed ? 'يوم إجازة 🌿' : 'لا توجد مواعيد في هذا اليوم'}</div>`}
+      ${!closed && free.length ? `<div class="card free"><b>أوقات فاضية (${free.length})</b><div class="chips">${free.slice(0, 24).map((t) => `<button class="chip" data-free="${t.toISOString()}">${esc(t12(t))}</button>`).join('')}</div>
+        <div class="muted">المريضات يشوفن هذي الأوقات في الواتساب ويحجزن لحالهن. اضغطي على وقت لحجزه يدوياً.</div></div>` : ''}`;
+    const go = (d) => { S.day = d; pageToday(el); };
+    $$('[data-day]', el).forEach((b) => (b.onclick = () => go(b.dataset.day)));
+    $('#td-date', el).onchange = (e) => e.target.value && go(e.target.value);
+    $('#td-add', el).onclick = () => addAppt({ day });
+    $$('[data-free]', el).forEach((b) => (b.onclick = () => addAppt({ day, time: b.dataset.free })));
+    $$('[data-done]', el).forEach((b) => (b.onclick = () => setStatus(list.find((a) => a.id === b.dataset.done), 'done')));
+    $$('[data-noshow]', el).forEach((b) => (b.onclick = () => setStatus(list.find((a) => a.id === b.dataset.noshow), 'no_show')));
+    $$('[data-more-a]', el).forEach((b) => (b.onclick = () => apptMenu(list.find((a) => a.id === b.dataset.moreA))));
+  }
+  async function setStatus(a, status) {
+    await guard(async () => {
+      await api.update('appointments', a.id, { status });
+      const s = svc(a.service_id);
+      if (status === 'done' && s && s.aftercare && windowOpen(a.contacts)) {
+        if (await ask('تعليمات ما بعد الجلسة', `ترسلين تعليمات "${esc(s.name)}" لـ ${esc(nameOf(a.contacts))} على الواتساب؟<br><span class="muted">${esc(s.aftercare)}</span>`, 'إرسال')) {
+          await api.fn('wa-send', { contact_id: a.contact_id, text: `تعليمات ما بعد جلسة ${s.name} 🌸\n${s.aftercare}` });
+          toast('تم الإرسال');
+        }
+      } else toast(status === 'done' ? 'تم ✅' : 'تم التسجيل');
+      render();
+    });
+  }
+  function apptMenu(a) {
+    const c = a.contacts || {};
+    modal(`<h2>${esc(nameOf(c))}</h2>
+      <p class="muted">${esc(fDate.format(new Date(a.starts_at)))} · ${esc(t12(a.starts_at))}<br>${esc((svc(a.service_id) || {}).name || '')} · <span class="ltr">${esc(phoneShow(c.phone))}</span></p>
+      <div class="menu-list">
+        <button class="btn" data-a="chat">💬 فتح المحادثة</button>
+        <a class="btn" href="tel:+${esc(c.phone)}">📞 اتصال</a>
+        <button class="btn" data-a="move">🕐 تغيير الوقت</button>
+        ${['done', 'no_show', 'cancelled'].includes(a.status) ? '<button class="btn" data-a="booked">↩️ إرجاع إلى محجوز</button>' : '<button class="btn bad" data-a="cancel">✖️ إلغاء الموعد</button>'}
+        <button class="btn" data-a="patient">👤 ملف المريضة</button>
+      </div><div class="acts"><button class="btn" data-close>إغلاق</button></div>`,
+    (m, close) => {
+      $('[data-a="chat"]', m).onclick = () => { close(); location.hash = 'inbox/' + a.contact_id; };
+      $('[data-a="patient"]', m).onclick = () => { close(); location.hash = 'patient/' + a.contact_id; };
+      $('[data-a="move"]', m).onclick = () => { close(); addAppt({ appt: a, contact: c, day: ymdOf(a.starts_at) }); };
+      const cb = $('[data-a="cancel"]', m);
+      if (cb) cb.onclick = async () => {
+        close();
+        if (!(await ask('إلغاء الموعد', `إلغاء موعد ${esc(nameOf(c))}؟ الوقت يرجع متاحاً للحجز.`, 'إلغاء الموعد'))) return;
+        await guard(async () => {
+          await api.update('appointments', a.id, { status: 'cancelled' });
+          if (windowOpen(c)) await api.fn('wa-send', { contact_id: a.contact_id, text: `نعتذر منك ${nameOf(c)} 🌸 تم إلغاء موعدك ${fDate.format(new Date(a.starts_at))} الساعة ${t12(a.starts_at)}. اكتبي "حجز" لاختيار وقت آخر.` }).catch(() => {});
+          render();
+        }, 'تم إلغاء الموعد');
+      };
+      const rb = $('[data-a="booked"]', m);
+      if (rb) rb.onclick = () => guard(async () => { await api.update('appointments', a.id, { status: 'booked' }); close(); render(); });
+    });
+  }
+
+  // ---------- add / move appointment (phone calls, walk-ins) ----------
+  function addAppt({ day, time = null, appt = null, contact = null }) {
+    const services = S.services.filter((s) => s.active || (appt && s.id === appt.service_id));
+    let picked = time || (appt ? appt.starts_at : null);
+    modal(`<h2>${appt ? 'تغيير وقت الموعد' : 'موعد جديد'}</h2>
+      ${contact ? `<p class="muted">${esc(nameOf(contact))} · <span class="ltr">${esc(phoneShow(contact.phone))}</span></p>` : `
+        <div class="grid2"><div><label class="f">الجوال</label><input class="in ltr" id="ad-phone" inputmode="tel" placeholder="05xxxxxxxx" style="width:100%"></div>
+        <div><label class="f">الاسم</label><input class="in" id="ad-name"></div></div><div id="ad-found" class="muted"></div>`}
+      <label class="f">الخدمة</label>
+      <div class="chips" id="ad-svc">${services.map((s) => `<button class="chip" data-s="${s.id}">${esc(s.name)}</button>`).join('')}</div>
+      <label class="f">اليوم</label>
+      <div class="row"><input type="date" class="in" id="ad-day" value="${day || today()}" style="width:auto"><span class="muted" id="ad-dayname"></span></div>
+      <label class="f">الوقت (الأوقات الفاضية فقط)</label>
+      <div class="chips" id="ad-times"><span class="muted">اختاري الخدمة أولاً</span></div>
+      ${!appt ? '<label class="row" style="margin-top:12px;font-size:14px"><input type="checkbox" id="ad-wa" checked> إرسال تأكيد الحجز على الواتساب</label>' : ''}
+      <div class="acts"><button class="btn pri" id="ad-ok">${appt ? 'حفظ' : 'حجز'}</button><button class="btn" data-close>إلغاء</button></div>`,
+    (m, close) => {
+      let sid = appt ? appt.service_id : null; let found = contact;
+      const pickSvc = (id) => { sid = id; $$('#ad-svc .chip', m).forEach((x) => x.classList.toggle('on', x.dataset.s === id)); loadTimes(); };
+      async function loadTimes() {
+        const d = $('#ad-day', m).value; $('#ad-dayname', m).textContent = d ? dayName(d) : '';
+        const s = svc(sid); const box = $('#ad-times', m);
+        if (!s || !d) { box.innerHTML = '<span class="muted">اختاري الخدمة أولاً</span>'; return; }
+        const times = await freeTimes(d, s.duration_min, appt && appt.id);
+        if (picked && ymdOf(picked) === d && !times.some((t) => t.getTime() === new Date(picked).getTime())) times.unshift(new Date(picked));
+        box.innerHTML = times.length ? times.map((t) => `<button class="chip ${picked && new Date(picked).getTime() === t.getTime() ? 'on' : ''}" data-t="${t.toISOString()}">${esc(t12(t))}</button>`).join('') : '<span class="muted">لا توجد أوقات فاضية في هذا اليوم</span>';
+        $$('[data-t]', box).forEach((b) => (b.onclick = () => { picked = b.dataset.t; $$('[data-t]', box).forEach((x) => x.classList.toggle('on', x === b)); }));
+      }
+      $$('#ad-svc .chip', m).forEach((b) => (b.onclick = () => pickSvc(b.dataset.s)));
+      $('#ad-day', m).onchange = () => { picked = null; loadTimes(); };
+      if (sid) pickSvc(sid); else if (services.length === 1) pickSvc(services[0].id); else loadTimes();
+      const ph = $('#ad-phone', m);
+      if (ph) ph.addEventListener('input', async () => {
+        const p = normPhone(ph.value); found = null;
+        if (p.length < 10) { $('#ad-found', m).textContent = ''; return; }
+        found = (await api.rows('contacts', { eq: { phone: p } }))[0] || null;
+        $('#ad-found', m).innerHTML = found ? `✅ مريضة مسجلة: <b>${esc(nameOf(found))}</b>` : 'مريضة جديدة';
+        if (found && !$('#ad-name', m).value) $('#ad-name', m).value = found.name || '';
+      });
+      $('#ad-ok', m).onclick = () => guard(async () => {
+        const s = svc(sid);
+        if (!s) return toast('اختاري الخدمة', true);
+        if (!picked) return toast('اختاري الوقت', true);
+        let c = found;
+        if (!c) {
+          const p = normPhone(ph.value);
+          if (!/^[0-9]{8,15}$/.test(p)) return toast('رقم الجوال غير صحيح', true);
+          c = (await api.rows('contacts', { eq: { phone: p } }))[0] || await api.insert('contacts', { phone: p, name: $('#ad-name', m).value.trim() || null, source: 'walkin' });
+        }
+        const starts = new Date(picked).toISOString(), ends = new Date(new Date(picked).getTime() + s.duration_min * 60000).toISOString();
+        if (appt) await api.update('appointments', appt.id, { service_id: s.id, starts_at: starts, ends_at: ends, price: appt.price ?? s.price });
+        else await api.insert('appointments', { contact_id: c.id, service_id: s.id, starts_at: starts, ends_at: ends, price: s.price, booked_via: 'manual', created_by: S.me.id });
+        close();
+        toast(appt ? 'تم تغيير الوقت' : 'تم الحجز ✅');
+        const notify = appt || ($('#ad-wa', m) && $('#ad-wa', m).checked);
+        if (notify) {
+          const text = `${appt ? 'تم تغيير موعدك' : 'تم حجز موعدك'} ✅\n💆‍♀️ ${s.name}\n📅 ${fDate.format(new Date(starts))}\n⏰ ${t12(starts)}${S.settings.location_url ? '\n📍 ' + S.settings.location_url : ''}`;
+          api.fn('wa-send', { contact_id: c.id, text }).catch((e) => { if (e.code !== 'WINDOW_CLOSED') toast('تم الحجز، لكن لم تُرسل رسالة التأكيد: ' + errText(e), true); });
+        }
+        S.day = ymdOf(starts);
+        if (route().page === 'today') render(); else location.hash = 'today';
+      });
+    });
+  }
+
+  // ================================================================== INBOX (only chats that need her)
+  async function pageInbox(el, id) {
+    S.inbox.current = id || null;
+    if (!$('.inbox', el)) {
+      el.innerHTML = `<div class="inbox">
+        <section class="list"><div class="list-h">
+          <div class="tabs" id="ib-tabs"><button data-t="need" class="${S.inbox.tab === 'need' ? 'on' : ''}">تحتاج ردك</button><button data-t="all" class="${S.inbox.tab === 'all' ? 'on' : ''}">كل المحادثات</button></div>
+          <input class="in" id="ib-q" placeholder="بحث بالاسم أو الجوال"></div>
+          <div class="items" id="ib-items"></div></section>
+        <section class="chat" id="chat"></section></div>`;
+      $$('#ib-tabs button', el).forEach((b) => (b.onclick = () => { S.inbox.tab = b.dataset.t; $$('#ib-tabs button', el).forEach((x) => x.classList.toggle('on', x === b)); loadConvs(); }));
+      let t; $('#ib-q', el).oninput = () => { clearTimeout(t); t = setTimeout(loadConvs, 250); };
+    }
+    $('.inbox', el).classList.toggle('has-chat', !!id);
+    await loadConvs();
+    await loadChat(true);
+  }
+  async function loadConvs() {
+    const box = $('#ib-items'); if (!box) return;
+    const q = ($('#ib-q') || {}).value || '';
+    const o = { order: ['last_message_at', false], limit: 300, search: { cols: ['name', 'wa_name', 'phone'], q: normPhone(q).length >= 4 ? normPhone(q).replace(/^966/, '') : q } };
+    if (S.inbox.tab === 'need') o.eq = { needs_reply: true };
+    const list = (await api.rows('contacts', o)).filter((c) => c.last_message_at || S.inbox.tab === 'need');
+    box.innerHTML = list.length ? list.map((c) => `
+      <div class="conv ${c.id === S.inbox.current ? 'on' : ''}" data-id="${c.id}">
+        <div class="av">${esc(initials(c))}</div>
+        <div class="mid"><div class="nm"><span>${esc(nameOf(c))}</span>${c.needs_reply ? '<span class="chip st-new">تنتظر ردك</span>' : ''}</div>
+          <div class="pv">${esc(c.last_preview || phoneShow(c.phone))}</div></div>
+        <div class="end">${esc(rel(c.last_message_at || c.created_at))}${c.unread ? `<span class="badge">${c.unread}</span>` : ''}</div>
+      </div>`).join('') : `<div class="empty">${S.inbox.tab === 'need' ? '🎉 لا توجد رسائل تنتظر ردك.<br><span class="muted">الحجوزات والأسئلة المعتادة يرد عليها الواتساب تلقائياً.</span>' : 'لا توجد محادثات'}</div>`;
+    $$('.conv', box).forEach((d) => (d.onclick = () => (location.hash = 'inbox/' + d.dataset.id)));
+  }
+  async function loadChat(full) {
+    const box = $('#chat'); if (!box) return;
+    const id = S.inbox.current;
+    if (!id) { box.innerHTML = '<div class="chat-empty">اختاري محادثة</div>'; return; }
+    const c = await api.one('contacts', id);
+    if (!c) { box.innerHTML = '<div class="chat-empty">غير موجود</div>'; return; }
+    const msgs = await api.rows('messages', { eq: { contact_id: id }, order: ['created_at', true], limit: 1000 });
+    if (c.unread) api.rpc('mark_read', { p_contact: id }).catch(() => {});
+    const sig = [id, c.needs_reply, c.name, c.last_inbound_at, msgs.length, ...msgs.slice(-5).map((m) => m.status)].join('|');
+    if (!full && sig === S.inbox.sig && $('#msgs', box)) return;
+    S.inbox.sig = sig;
+    const open = windowOpen(c);
+    const oldTa = $('#cmp-text', box); const keep = oldTa ? oldTa.value : ''; const focus = oldTa && document.activeElement === oldTa;
+    let lastDay = '';
+    const ticks = { sent: '✓', delivered: '✓✓', read: '<span style="color:#0ea5e9">✓✓</span>', failed: '⚠️' };
+    const bubbles = msgs.map((m) => {
+      const d = ymdOf(m.created_at); let sep = '';
+      if (d !== lastDay) { lastDay = d; const n = dayName(d); sep = `<div class="day-sep">${esc(n === DAYS[dowOf(d)] ? fDate.format(new Date(m.created_at)) : n)}</div>`; }
+      const media = m.media_id ? `<button class="btn sm" data-media="${esc(m.media_id)}">${m.type === 'image' ? '📷 عرض الصورة' : m.type === 'audio' ? '🎤 تشغيل الصوت' : '📎 فتح الملف'}</button>` : '';
+      const tag = m.type === 'bot' ? '<span class="botl">🤖 رد تلقائي</span>' : '';
+      return `${sep}<div class="bub ${m.direction} ${m.type === 'bot' ? 'bot' : ''} ${m.type === 'call' ? 'call' : ''} ${m.status === 'failed' ? 'failed' : ''}">${tag}${m.direction === 'note' && m.type !== 'call' ? '📝 ' : ''}${media}${media && m.body ? '<br>' : ''}${esc(m.body || (media ? '' : '[' + m.type + ']'))}<div class="meta"><span>${esc(hmOf(m.created_at))}</span>${m.direction === 'out' ? `<span title="${esc(m.error || m.status)}">${ticks[m.status] || ''}</span>` : ''}</div>${m.status === 'failed' && m.error ? `<div class="muted" style="color:var(--bad)">${esc(m.error)}</div>` : ''}</div>`;
+    }).join('');
+    box.innerHTML = `
+      <div class="chat-h">
+        <button class="icon-btn back-btn" id="ch-back" aria-label="رجوع">→</button>
+        <div class="av">${esc(initials(c))}</div>
+        <div class="who"><b>${esc(nameOf(c))}</b><span class="muted ltr">${esc(phoneShow(c.phone))}</span></div>
+        ${c.needs_reply ? '<button class="btn sm ok" id="ch-done" title="ترجع المحادثة للرد التلقائي">✓ انتهيت</button>' : ''}
+        <button class="btn sm pri" id="ch-book">📅 حجز</button>
+        <a class="btn sm" href="tel:+${esc(c.phone)}" aria-label="اتصال">📞</a>
+        <button class="btn sm" id="ch-file" aria-label="ملف المريضة">👤</button>
+      </div>
+      ${c.needs_reply ? '<div class="need-bar">👩‍⚕️ طلبت التحدث معك، والرد التلقائي متوقف لها حتى تضغطين "انتهيت".</div>' : ''}
+      <div class="msgs" id="msgs">${bubbles || '<div class="day-sep">لا توجد رسائل</div>'}</div>
+      <div class="compose">
+        ${open ? '' : '<div class="window-closed">⏳ مرّ أكثر من 24 ساعة على آخر رسالة منها، الواتساب يسمح فقط بقالب معتمد. <button class="btn sm wa" id="cmp-tpl">إرسال قالب متابعة</button></div>'}
+        <div class="qr-list">${S.quick.map((q) => `<button class="btn sm" data-q="${q.id}">${esc(q.title)}</button>`).join('')}</div>
+        <div class="bar"><textarea class="in" id="cmp-text" rows="1" placeholder="${open ? 'اكتبي ردك…' : 'الرد الحر متوقف'}" ${open ? '' : 'disabled'}></textarea>
+          <button class="btn wa" id="cmp-send" ${open ? '' : 'disabled'}>إرسال</button></div>
+      </div>`;
+    const ta = $('#cmp-text', box); if (open && keep) ta.value = keep; if (open && focus) ta.focus();
+    const ms = $('#msgs', box); ms.scrollTop = ms.scrollHeight;
+    $('#ch-back', box).onclick = () => (location.hash = 'inbox');
+    $('#ch-book', box).onclick = () => addAppt({ contact: c, day: today() });
+    $('#ch-file', box).onclick = () => (location.hash = 'patient/' + c.id);
+    const dn = $('#ch-done', box);
+    if (dn) dn.onclick = () => guard(async () => { await api.update('contacts', c.id, { needs_reply: false, bot_state: null, unread: 0 }); updateNeed(); location.hash = 'inbox'; }, 'رجعت المحادثة للرد التلقائي');
+    $$('[data-q]', box).forEach((b) => (b.onclick = () => { if (!open) return; const q = S.quick.find((x) => x.id === b.dataset.q); ta.value = (ta.value ? ta.value + '\n' : '') + fill(q.body, c); ta.focus(); }));
+    $$('[data-media]', box).forEach((b) => (b.onclick = () => guard(async () => { const u = await api.media(b.dataset.media); if (!u) return toast('المرفقات تظهر في النسخة المربوطة'); if (b.textContent.includes('صورة')) b.outerHTML = `<img src="${u}" alt="">`; else window.open(u, '_blank'); })));
+    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && window.innerWidth > 820) { e.preventDefault(); $('#cmp-send', box).click(); } });
+    ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 140) + 'px'; });
+    $('#cmp-send', box).onclick = async () => {
+      const text = ta.value.trim(); if (!text) return;
+      $('#cmp-send', box).disabled = true;
+      const ok = await guard(() => api.fn('wa-send', { contact_id: c.id, text }));
+      if (ok) ta.value = '';
+      await loadChat(); loadConvs();
+    };
+    const tb = $('#cmp-tpl', box);
+    if (tb) tb.onclick = () => guard(async () => {
+      const name = S.settings.followup_template || 'follow_up';
+      await api.fn('wa-send', { contact_id: c.id, template: { name, lang: S.settings.reminder_lang || 'ar', params: [nameOf(c)], preview: `👋 قالب متابعة إلى ${nameOf(c)}` } });
+      loadChat();
+    }, 'تم إرسال القالب');
+  }
+
+  // ================================================================== OFFERS
+  async function pageOffers(el) {
+    const [offers, appts] = await Promise.all([api.rows('offers', { order: ['ends_on', false] }), api.rows('appointments', { select: 'id,offer_id,status', in: { status: ['booked', 'confirmed', 'arrived', 'done'] } })]);
+    const used = (id) => appts.filter((a) => a.offer_id === id).length;
+    const t = today();
+    el.innerHTML = `<div class="page-h"><h1>العروض</h1><span class="sp"></span><button class="btn pri big" id="of-new">＋ عرض جديد</button></div>
+      <p class="muted">العرض يظهر للمريضات في قائمة الواتساب تحت "🔥 العروض"، ويختفي لحاله بعد تاريخ الانتهاء.</p>
+      ${offers.length ? offers.map((o) => { const liveO = o.active && o.ends_on >= t; const s = svc(o.service_id); return `
+        <div class="card offer ${liveO ? '' : 'off'}">
+          <div class="row"><h3 class="grow">🔥 ${esc(o.title)}</h3><span class="chip ${liveO ? 'st-done' : ''}">${liveO ? 'ساري' : o.active ? 'انتهى' : 'متوقف'}</span></div>
+          <div class="price">${money(o.price)} ${o.old_price ? `<s class="muted">${money(o.old_price)}</s>` : ''}</div>
+          <div class="muted">${esc(s ? s.name : '')} · حتى ${esc(fShort.format(new Date(o.ends_on + 'T12:00:00+03:00')))} · ${used(o.id)} حجز من هذا العرض</div>
+          ${o.details ? `<p>${esc(o.details)}</p>` : ''}
+          <div class="row">${liveO ? `<button class="btn acc" data-send="${o.id}">📣 إرسال للمريضات</button>` : ''}
+            <button class="btn sm" data-edit="${o.id}">تعديل</button>
+            <button class="btn sm" data-toggle="${o.id}">${o.active ? 'إيقاف' : 'تشغيل'}</button></div>
+        </div>`; }).join('') : '<div class="empty">لا توجد عروض بعد</div>'}`;
+    $('#of-new', el).onclick = () => offerForm();
+    $$('[data-edit]', el).forEach((b) => (b.onclick = () => offerForm(offers.find((o) => o.id === b.dataset.edit))));
+    $$('[data-toggle]', el).forEach((b) => (b.onclick = () => guard(async () => { const o = offers.find((x) => x.id === b.dataset.toggle); await api.update('offers', o.id, { active: !o.active }); render(); })));
+    $$('[data-send]', el).forEach((b) => (b.onclick = () => broadcastForm(offers.find((o) => o.id === b.dataset.send))));
+  }
+  function offerForm(o) {
+    modal(`<h2>${o ? 'تعديل العرض' : 'عرض جديد'}</h2>
+      <label class="f">اسم العرض</label><input class="in" id="of-t" value="${esc(o ? o.title : '')}" placeholder="ليزر كامل الجسم" maxlength="24">
+      <label class="f">الخدمة (للحجز المباشر)</label><select class="in" id="of-s">${S.services.filter((s) => s.active).map((s) => `<option value="${s.id}" ${o && o.service_id === s.id ? 'selected' : ''}>${esc(s.name)} – ${money(s.price)}</option>`).join('')}</select>
+      <div class="grid2"><div><label class="f">سعر العرض</label><input class="in" type="number" id="of-p" value="${o ? o.price : ''}"></div>
+        <div><label class="f">السعر قبل العرض</label><input class="in" type="number" id="of-o" value="${o && o.old_price != null ? o.old_price : ''}"></div></div>
+      <label class="f">ينتهي في</label><input class="in" type="date" id="of-e" value="${o ? o.ends_on : addDays(today(), 14)}">
+      <label class="f">تفاصيل (اختياري)</label><textarea class="in" id="of-d">${esc(o ? o.details || '' : '')}</textarea>
+      <div class="acts"><button class="btn pri" id="of-ok">حفظ</button><button class="btn" data-close>إلغاء</button></div>`,
+    (m, close) => {
+      const fillOld = () => { const s = svc($('#of-s', m).value); if (s) $('#of-o', m).value = s.price; };
+      $('#of-s', m).onchange = fillOld; if (!o) fillOld();
+      $('#of-ok', m).onclick = () => guard(async () => {
+        const row = { title: $('#of-t', m).value.trim(), service_id: $('#of-s', m).value || null, price: Number($('#of-p', m).value), old_price: $('#of-o', m).value === '' ? null : Number($('#of-o', m).value), ends_on: $('#of-e', m).value, details: $('#of-d', m).value.trim() || null };
+        if (!row.title || !row.price || !row.ends_on) return toast('اكتبي اسم العرض والسعر وتاريخ الانتهاء', true);
+        if (o) await api.update('offers', o.id, row); else await api.insert('offers', row);
+        close(); render();
+      }, 'تم حفظ العرض');
+    });
+  }
+  function broadcastForm(o) {
+    modal(`<h2>📣 إرسال "${esc(o.title)}"</h2>
+      <p class="muted">يوصل للمريضات على الواتساب مع زرين: "احجزي العرض" و"إيقاف العروض". كل رسالة عليها رسوم بسيطة من Meta.</p>
+      <label class="f">لمن؟</label>
+      <div class="menu-list">
+        <label class="opt"><input type="radio" name="aud" value="all" checked> كل المريضات</label>
+        <label class="opt"><input type="radio" name="aud" value="service"> اللي سوّوا: <select class="in" id="bc-svc" style="width:auto">${S.services.map((s) => `<option value="${s.id}" ${s.id === o.service_id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+        <label class="opt"><input type="radio" name="aud" value="inactive"> اللي ما زاروا من <input class="in" type="number" id="bc-days" value="60" style="width:80px"> يوم</label>
+      </div>
+      <p id="bc-count" class="count"></p>
+      <div class="acts"><button class="btn acc" id="bc-ok">إرسال</button><button class="btn" data-close>إلغاء</button></div>`,
+    (m, close) => {
+      const body = () => ({ offer_id: o.id, audience: $('input[name="aud"]:checked', m).value, service_id: $('#bc-svc', m).value, days: Number($('#bc-days', m).value) || 60 });
+      const count = async () => { try { const r = await api.fn('wa-broadcast', { ...body(), dry_run: true }); $('#bc-count', m).textContent = `سيصل إلى ${r.total} مريضة`; m.dataset.total = r.total; } catch (e) { $('#bc-count', m).textContent = errText(e); } };
+      $$('input,select', m).forEach((i) => i.addEventListener('change', count)); count();
+      $('#bc-ok', m).onclick = async () => {
+        if (!Number(m.dataset.total)) return toast('لا توجد مريضات بهذا الاختيار', true);
+        const n = m.dataset.total; const b = body();
+        close();
+        if (!(await ask('تأكيد الإرسال', `إرسال العرض إلى ${n} مريضة؟ لا يمكن التراجع بعد الإرسال.`, 'إرسال'))) return;
+        guard(async () => { const r = await api.fn('wa-broadcast', b); toast(`تم الإرسال إلى ${r.sent} مريضة${r.failed ? ` (تعذر ${r.failed})` : ''}`); });
+      };
+    });
+  }
+
+  // ================================================================== PATIENTS
+  async function pagePatients(el) {
+    if (!$('#pt-list', el)) {
+      el.innerHTML = `<div class="page-h"><h1>المريضات</h1></div><input class="in" id="pt-q" placeholder="بحث بالاسم أو الجوال" style="margin-bottom:12px"><div id="pt-list"></div>`;
+      let t; $('#pt-q', el).oninput = () => { clearTimeout(t); t = setTimeout(() => pagePatients(el), 250); };
+    }
+    const q = $('#pt-q', el).value;
+    const list = await api.rows('contacts', { order: ['created_at', false], limit: 500, search: { cols: ['name', 'wa_name', 'phone'], q: normPhone(q).length >= 4 ? normPhone(q).replace(/^966/, '') : q } });
+    $('#pt-list', el).innerHTML = list.length ? `<div class="muted" style="margin-bottom:6px">${list.length} مريضة</div><div class="plist">${list.map((c) => `<button class="prow" data-id="${c.id}"><span class="av">${esc(initials(c))}</span><span class="grow"><b>${esc(nameOf(c))}</b> <span class="muted ltr">${esc(phoneShow(c.phone))}</span></span><span class="chip src-${esc(c.source)}">${esc((SOURCES[c.source] || SOURCES.other)[1])} ${esc((SOURCES[c.source] || SOURCES.other)[0])}</span></button>`).join('')}</div>` : '<div class="empty">لا يوجد</div>';
+    $$('.prow', el).forEach((r) => (r.onclick = () => (location.hash = 'patient/' + r.dataset.id)));
+  }
+  async function pagePatient(el, id) {
+    const c = await api.one('contacts', id);
+    if (!c) { el.innerHTML = '<div class="empty">غير موجود</div>'; return; }
+    const appts = await api.rows('appointments', { eq: { contact_id: id }, order: ['starts_at', false] });
+    const done = appts.filter((a) => a.status === 'done');
+    el.innerHTML = `<div class="page-h"><button class="btn sm" id="pp-back">→ رجوع</button><h1>${esc(nameOf(c))}</h1><span class="sp"></span>
+        <button class="btn wa" id="pp-chat">💬 المحادثة</button><button class="btn pri" id="pp-book">📅 حجز</button></div>
+      <div class="kpis"><div class="kpi"><div class="v">${done.length}</div><div class="l">جلسات</div></div><div class="kpi"><div class="v">${appts.filter((a) => a.status === 'no_show').length}</div><div class="l">ما حضرت</div></div>
+        <div class="kpi"><div class="v">${money(done.reduce((s, a) => s + Number(a.price || 0), 0))}</div><div class="l">المدفوع</div></div></div>
+      <div class="card"><div class="grid2"><div><label class="f">الاسم</label><input class="in" id="pp-name" value="${esc(c.name || '')}" placeholder="${esc(c.wa_name || '')}"></div>
+        <div><label class="f">الجوال</label><input class="in ltr" value="${esc(phoneShow(c.phone))}" disabled style="width:100%"></div></div>
+        <label class="f">ملاحظات (نوع البشرة، حساسية، أدوية…)</label><textarea class="in" id="pp-notes">${esc(c.notes || '')}</textarea>
+        <label class="row muted" style="margin-top:8px"><input type="checkbox" id="pp-opt" ${c.opt_out ? 'checked' : ''}> لا ترسلي لها عروض</label>
+        <div class="acts"><button class="btn pri" id="pp-save">حفظ</button></div></div>
+      <div class="card"><h3>المواعيد (${appts.length})</h3>${appts.length ? appts.map((a) => `<div class="row" style="padding:5px 0;border-bottom:1px solid var(--line)"><span>${esc(fShort.format(new Date(a.starts_at)))} ${esc(t12(a.starts_at))}</span><span class="grow">${esc((svc(a.service_id) || {}).name || '')}</span><span class="chip st-${a.status}">${APPT[a.status]}</span></div>`).join('') : '<p class="muted">لا توجد</p>'}</div>`;
+    $('#pp-back', el).onclick = () => history.back();
+    $('#pp-chat', el).onclick = () => (location.hash = 'inbox/' + c.id);
+    $('#pp-book', el).onclick = () => addAppt({ contact: c, day: today() });
+    $('#pp-save', el).onclick = () => guard(async () => { await api.update('contacts', c.id, { name: $('#pp-name', el).value.trim() || null, notes: $('#pp-notes', el).value.trim() || null, opt_out: $('#pp-opt', el).checked }); }, 'تم الحفظ');
+  }
+
+  // ================================================================== REPORTS
+  async function pageReports(el) {
+    const t = today();
+    const first = t.slice(0, 8) + '01'; const lastEnd = addDays(first, -1);
+    const ranges = { week: [addDays(t, -6), t], month: [first, t], last: [lastEnd.slice(0, 8) + '01', lastEnd] };
+    const [from, to] = ranges[S.report];
+    const [r0, b0] = await Promise.all([api.rpc('report_summary', { p_from: from, p_to: to }), api.rpc('report_booking', { p_from: from, p_to: to })]);
+    const r = r0 || {}, b = b0 || {};
+    const total = (b.bot || 0) + (b.manual || 0);
+    const bars = (obj, lab) => { const e = Object.entries(obj || {}).sort((x, y) => y[1] - x[1]); const max = Math.max(1, ...e.map((x) => x[1])); return e.length ? `<div class="bars">${e.map(([k, v]) => `<div class="b"><span>${esc(lab(k))}</span><div class="track"><div class="fill" style="width:${(v / max) * 100}%"></div></div><b>${v}</b></div>`).join('')}</div>` : '<p class="muted">لا توجد بيانات</p>'; };
+    el.innerHTML = `<div class="page-h"><h1>التقارير</h1><span class="sp"></span><div class="tabs" id="rp">${[['week', 'آخر 7 أيام'], ['month', 'هذا الشهر'], ['last', 'الشهر الماضي']].map(([k, l]) => `<button data-p="${k}" class="${S.report === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      <div class="kpis">
+        <div class="kpi hl"><div class="v">${b.bot || 0}</div><div class="l">حجز تلقائي من الواتساب${total ? ` (${Math.round(((b.bot || 0) / total) * 100)}%)` : ''}</div></div>
+        <div class="kpi"><div class="v">${total}</div><div class="l">كل المواعيد</div></div>
+        <div class="kpi"><div class="v">${r.done || 0}</div><div class="l">جلسات تمت</div></div>
+        <div class="kpi"><div class="v">${r.no_show || 0}</div><div class="l">ما حضرت</div></div>
+        <div class="kpi"><div class="v">${money(r.revenue)}</div><div class="l">الإيراد</div></div>
+        <div class="kpi"><div class="v">${r.new_contacts || 0}</div><div class="l">مريضات جدد</div></div>
+      </div>
+      <div class="grid2" style="gap:12px">
+        <div class="card"><h3>من وين جاءت المريضات الجدد</h3>${bars(r.by_source, (k) => (SOURCES[k] || SOURCES.other)[0])}</div>
+        <div class="card" style="margin-top:0"><h3>الحجوزات من العروض</h3>${bars(b.by_offer, (k) => k)}</div>
+        <div class="card" style="margin-top:0"><h3>المواعيد حسب الخدمة</h3>${bars(r.by_service, (k) => k)}</div>
+      </div>`;
+    $$('#rp button', el).forEach((x) => (x.onclick = () => { S.report = x.dataset.p; render(); }));
+  }
+
+  // ================================================================== LINKS
+  const waLink = (num, text) => `https://wa.me/${normPhone(num)}?text=${encodeURIComponent(text)}`;
+  const qrSvg = (text) => { try { const q = window.qrcode(0, 'M'); q.addData(text); q.make(); return q.createSvgTag({ cellSize: 3, margin: 2, scalable: true }); } catch (_) { return ''; } };
+  async function pageLinks(el) {
+    const num = S.settings.wa_number || '';
+    el.innerHTML = `<div class="page-h"><h1>روابط الواتساب</h1></div>
+      <div class="card"><p class="muted" style="margin:0">ضعي كل رابط في مكانه (بايو الانستغرام، ملف السناب، إعلانات تيك توك، قوقل ماب). المريضة تضغطه فتفتح محادثة الواتساب وتبدأ الحجز التلقائي، ويعرف التطبيق من أي منصة جاءت.</p>
+      ${num ? '' : '<p style="color:var(--bad)">أضيفي رقم واتساب العيادة من <a href="#admin">الإعدادات</a>.</p>'}</div>
+      ${S.links.map((l) => { const url = num ? waLink(num, l.prefill) : ''; return `<div class="card link-card"><div><h3>${esc((SOURCES[l.source] || SOURCES.other)[1])} ${esc(l.label)}</h3>
+        ${url ? `<div class="url">${esc(url)}</div><div class="row" style="margin-top:8px"><button class="btn sm pri" data-copy="${esc(url)}">نسخ الرابط</button><a class="btn sm" href="${esc(url)}" target="_blank" rel="noopener">تجربة</a></div>` : ''}</div>
+        <div class="qr">${url ? qrSvg(url) : ''}</div></div>`; }).join('')}`;
+    $$('[data-copy]', el).forEach((b) => (b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast('تم نسخ الرابط'); } catch (_) { toast('انسخي الرابط من الأعلى', true); } }));
+  }
+
+  // ================================================================== SETTINGS
+  async function pageAdmin(el) {
+    await loadRef();
+    const st = S.settings;
+    const blocks = await api.rows('blocks', { gte: { ends_at: new Date().toISOString() }, order: ['starts_at'] });
+    const hourRow = (h) => `<div class="hrow" data-dow="${h.dow}"><label class="row day"><input type="checkbox" data-k="active" ${h.active ? 'checked' : ''}> <b>${DAYS[h.dow]}</b></label>
+      <span class="row"><input class="in" type="time" data-k="open1" value="${esc(h.open1 || '')}"> – <input class="in" type="time" data-k="close1" value="${esc(h.close1 || '')}"></span>
+      <span class="row muted">فترة ثانية: <input class="in" type="time" data-k="open2" value="${esc(h.open2 || '')}"> – <input class="in" type="time" data-k="close2" value="${esc(h.close2 || '')}"></span></div>`;
+    el.innerHTML = `<div class="page-h"><h1>الإعدادات</h1></div>
+      <div class="card"><h3>🤖 الرد التلقائي في الواتساب</h3>
+        <label class="row"><input type="checkbox" id="st-bot" ${st.bot_enabled !== 'false' ? 'checked' : ''}> الحجز والرد التلقائي يعمل</label>
+        <label class="f">رسالة الترحيب</label><input class="in" id="st-welcome" value="${esc(st.welcome || '')}">
+        <div class="grid2"><div><label class="f">اسم العيادة</label><input class="in" id="st-name" value="${esc(st.clinic_name || '')}"></div>
+          <div><label class="f">رقم واتساب العيادة</label><input class="in ltr" id="st-wa" value="${esc(phoneShow(st.wa_number || ''))}" style="width:100%" placeholder="05xxxxxxxx"></div>
+          <div><label class="f">العنوان</label><input class="in" id="st-addr" value="${esc(st.address || '')}"></div>
+          <div><label class="f">رابط الموقع (قوقل ماب)</label><input class="in ltr" id="st-loc" value="${esc(st.location_url || '')}" style="width:100%"></div>
+          <div><label class="f">أقل وقت قبل الحجز (دقيقة)</label><input class="in" type="number" id="st-lead" value="${esc(st.lead_minutes || '60')}"></div>
+          <div><label class="f">الحجز متاح لكم يوم قدّام</label><input class="in" type="number" id="st-ahead" value="${esc(st.days_ahead || '14')}"></div></div>
+        <div class="acts"><button class="btn pri" id="st-save">حفظ</button></div></div>
+      <div class="card"><h3>🕐 أوقات الدوام</h3><div id="st-hours">${S.hours.map(hourRow).join('')}</div><div class="acts"><button class="btn pri" id="st-hsave">حفظ الأوقات</button></div></div>
+      <div class="card"><h3>🌿 إجازة أو إغلاق</h3>
+        ${blocks.map((b) => `<div class="row" style="padding:4px 0"><span class="grow">${esc(fShort.format(new Date(b.starts_at)))} ← ${esc(fShort.format(new Date(new Date(b.ends_at).getTime() - 1)))} ${b.reason ? '· ' + esc(b.reason) : ''}</span><button class="icon-btn" data-bdel="${b.id}" aria-label="حذف">🗑</button></div>`).join('') || '<p class="muted">لا توجد إجازات قادمة</p>'}
+        <div class="row" style="margin-top:8px">من <input class="in" type="date" id="bl-f" value="${today()}" style="width:auto"> إلى <input class="in" type="date" id="bl-t" value="${today()}" style="width:auto"><input class="in grow" id="bl-r" placeholder="السبب (اختياري)"><button class="btn" id="bl-add">إضافة إجازة</button></div>
+        <p class="muted">خلال الإجازة لا تظهر أي أوقات للحجز في الواتساب.</p></div>
+      <div class="card"><h3>💆‍♀️ الخدمات</h3><div class="tbl-wrap"><table class="t"><thead><tr><th>الخدمة</th><th>المدة (د)</th><th>السعر</th><th>تعليمات بعد الجلسة</th><th>متاحة</th></tr></thead><tbody>
+        ${S.services.map((s) => `<tr data-s="${s.id}"><td><input class="in" data-k="name" value="${esc(s.name)}" maxlength="24"></td><td><input class="in" type="number" data-k="duration_min" value="${s.duration_min}" style="width:75px"></td>
+          <td><input class="in" type="number" data-k="price" value="${s.price}" style="width:90px"></td><td><input class="in" data-k="aftercare" value="${esc(s.aftercare || '')}"></td><td><input type="checkbox" data-k="active" ${s.active ? 'checked' : ''}></td></tr>`).join('')}</tbody></table></div>
+        <button class="btn sm" id="sv-add" style="margin-top:8px">＋ خدمة</button></div>
+      <div class="card"><h3>💬 ردودي الجاهزة</h3>${S.quick.map((q) => `<div class="row" style="margin-bottom:6px;align-items:flex-start"><input class="in" style="width:130px" value="${esc(q.title)}" data-qt="${q.id}"><textarea class="in grow" rows="2" data-qb="${q.id}">${esc(q.body)}</textarea><button class="icon-btn" data-qd="${q.id}" aria-label="حذف">🗑</button></div>`).join('')}
+        <button class="btn sm" id="qr-add">＋ رد جاهز</button></div>`;
+    $('#st-save', el).onclick = () => guard(async () => {
+      const rows = { bot_enabled: $('#st-bot', el).checked ? 'true' : 'false', welcome: $('#st-welcome', el).value.trim(), clinic_name: $('#st-name', el).value.trim(), wa_number: normPhone($('#st-wa', el).value),
+        address: $('#st-addr', el).value.trim(), location_url: $('#st-loc', el).value.trim(), lead_minutes: String(Number($('#st-lead', el).value) || 0), days_ahead: String(Number($('#st-ahead', el).value) || 14) };
+      for (const [key, value] of Object.entries(rows)) await api.upsert('settings', { key, value }, 'key');
+      await loadRef(); lastPage = null; render();
+    }, 'تم الحفظ');
+    $('#st-hsave', el).onclick = async () => {
+      const rows = [];
+      for (const r of $$('.hrow', el)) {
+        const v = (k) => $(`[data-k="${k}"]`, r).value || null;
+        const row = { dow: Number(r.dataset.dow), active: $('[data-k="active"]', r).checked, open1: v('open1') || '16:00', close1: v('close1') || '22:00', open2: v('open2'), close2: v('close2') };
+        if (row.active && row.close1 <= row.open1) return toast(`وقت الإغلاق يوم ${DAYS[row.dow]} يجب أن يكون بعد الفتح`, true);
+        if ((row.open2 && !row.close2) || (!row.open2 && row.close2)) return toast(`أكملي الفترة الثانية يوم ${DAYS[row.dow]} أو امسحيها`, true);
+        rows.push(row);
+      }
+      await guard(async () => { for (const row of rows) await api.upsert('work_hours', row, 'dow'); await loadRef(); }, 'تم حفظ أوقات الدوام');
+    };
+    $('#bl-add', el).onclick = () => guard(async () => {
+      const f = $('#bl-f', el).value, t = $('#bl-t', el).value;
+      if (!f || !t || t < f) return toast('تحققي من التاريخين', true);
+      await api.insert('blocks', { starts_at: dayStart(f), ends_at: dayStart(addDays(t, 1)), reason: $('#bl-r', el).value.trim() || null });
+      pageAdmin(el);
+    }, 'تمت إضافة الإجازة');
+    $$('[data-bdel]', el).forEach((b) => (b.onclick = () => guard(async () => { await api.remove('blocks', b.dataset.bdel); pageAdmin(el); })));
+    $$('tr[data-s] [data-k]', el).forEach((i) => (i.onchange = () => {
+      const k = i.dataset.k; let v = i.type === 'checkbox' ? i.checked : i.value.trim();
+      if (['duration_min', 'price'].includes(k)) v = Number(v) || 0;
+      if (k === 'aftercare' && v === '') v = null;
+      guard(() => api.update('services', i.closest('tr').dataset.s, { [k]: v }).then(loadRef), 'تم');
+    }));
+    $('#sv-add', el).onclick = () => guard(async () => { await api.insert('services', { name: 'خدمة جديدة', category: 'عام', duration_min: 30, price: 0, active: true }); pageAdmin(el); });
+    $$('[data-qt]', el).forEach((i) => (i.onchange = () => guard(() => api.update('quick_replies', i.dataset.qt, { title: i.value.trim() }).then(loadRef), 'تم')));
+    $$('[data-qb]', el).forEach((i) => (i.onchange = () => guard(() => api.update('quick_replies', i.dataset.qb, { body: i.value.trim() }).then(loadRef), 'تم')));
+    $$('[data-qd]', el).forEach((i) => (i.onclick = () => guard(async () => { await api.remove('quick_replies', i.dataset.qd); pageAdmin(el); })));
+    $('#qr-add', el).onclick = () => guard(async () => { await api.insert('quick_replies', { title: 'رد جديد', body: 'أهلاً {الاسم}', sort: S.quick.length + 1 }); pageAdmin(el); });
+  }
+
+  // ================================================================== DEMO: WhatsApp simulator (patient side)
+  function simulator() {
+    const phone = '966500001111';
+    modal(`<div class="wa-phone">
+        <div class="wa-top"><span class="av">${esc((S.settings.clinic_name || 'ع')[0])}</span><div class="grow"><b>${esc(S.settings.clinic_name || 'العيادة')}</b><small>حساب أعمال</small></div><button class="icon-btn" data-close aria-label="إغلاق">✕</button></div>
+        <div class="wa-msgs" id="wa-msgs"><div class="wa-hint">أنتِ الآن المريضة 👩. اكتبي أي رسالة (مثلاً: السلام عليكم، أو: ابغى احجز) وشوفي كيف يرد الواتساب تلقائياً.</div></div>
+        <div class="wa-sheet" id="wa-sheet" hidden></div>
+        <form class="wa-in" id="wa-form"><input id="wa-text" placeholder="اكتبي رسالة" autocomplete="off"><button class="btn wa" aria-label="إرسال">➤</button></form>
+      </div>`,
+    (m) => {
+      const box = $('#wa-msgs', m), sheet = $('#wa-sheet', m);
+      const add = (cls, html) => { const d = document.createElement('div'); d.className = 'wa-b ' + cls; d.innerHTML = html; box.appendChild(d); box.scrollTop = box.scrollHeight; return d; };
+      const br = (s) => esc(s).replace(/\n/g, '<br>');
+      const send = async (input, shown) => {
+        sheet.hidden = true;
+        add('me', esc(shown || input.text));
+        const typing = add('them typing', '…');
+        const replies = await api.patientSay(phone, input, shown);
+        typing.remove();
+        if (!replies.length) add('sys', 'وصلت رسالتك للدكتورة (الرد التلقائي متوقف لهذه المحادثة)');
+        for (const r of replies) {
+          if (r.type === 'text') add('them', br(r.text.body));
+          else if (r.interactive.type === 'button') {
+            const d = add('them', br(r.interactive.body.text) + `<div class="wa-btns">${r.interactive.action.buttons.map((b) => `<button data-id="${esc(b.reply.id)}">${esc(b.reply.title)}</button>`).join('')}</div>`);
+            $$('[data-id]', d).forEach((b) => (b.onclick = () => send({ id: b.dataset.id }, b.textContent)));
+          } else {
+            const a = r.interactive.action;
+            const d = add('them', br(r.interactive.body.text) + `<div class="wa-btns"><button data-list>☰ ${esc(a.button)}</button></div>`);
+            $('[data-list]', d).onclick = () => {
+              sheet.innerHTML = `<div class="wa-sh"><b>${esc(a.sections[0].title)}</b><button class="icon-btn" data-x aria-label="إغلاق">✕</button></div>` + a.sections[0].rows.map((row) => `<button class="wa-row" data-id="${esc(row.id)}"><b>${esc(row.title)}</b>${row.description ? `<small>${esc(row.description)}</small>` : ''}</button>`).join('');
+              sheet.hidden = false;
+              $('[data-x]', sheet).onclick = () => (sheet.hidden = true);
+              $$('.wa-row', sheet).forEach((b) => (b.onclick = () => send({ id: b.dataset.id }, $('b', b).textContent)));
+            };
+          }
+        }
+        updateNeed();
+      };
+      $('#wa-form', m).onsubmit = (e) => { e.preventDefault(); const v = $('#wa-text', m).value.trim(); if (!v) return; $('#wa-text', m).value = ''; send({ text: v }); };
+      const mo = new MutationObserver(() => { if (!document.body.contains(m)) { mo.disconnect(); render(); } });
+      mo.observe($('#modal-root'), { childList: true });
+    }, 'phone-modal');
+  }
+
+  // ------------------------------------------------------------------ login & boot
+  function loginView(msg) {
+    $('#app').innerHTML = `<div class="login"><div class="card">
+      <h1>${esc(S.settings.clinic_name || 'العيادة')}</h1><p class="muted">دخول الدكتورة</p>
+      ${msg ? `<p style="color:var(--bad)">${esc(msg)}</p>` : ''}
+      <label class="f">اسم المستخدم</label><input class="in ltr" id="lg-u" autocomplete="username" style="width:100%">
+      <label class="f">كلمة المرور</label><input class="in ltr" id="lg-p" type="password" autocomplete="current-password" style="width:100%">
+      <div class="acts"><button class="btn pri" id="lg-ok" style="width:100%">دخول</button></div>
+      <p class="muted" style="margin-top:14px">أول مرة؟ <a href="#" id="lg-first">إنشاء الحساب</a></p></div></div>`;
+    const go = () => guard(async () => { await api.signIn($('#lg-u').value, $('#lg-p').value); await boot(); });
+    $('#lg-ok').onclick = go; $('#lg-p').onkeydown = (e) => e.key === 'Enter' && go();
+    $('#lg-first').onclick = (e) => { e.preventDefault(); modal(`<h2>إنشاء حساب الدكتورة</h2><p class="muted">مرة واحدة فقط.</p>
+        <label class="f">الاسم</label><input class="in" id="fa-n"><label class="f">اسم المستخدم (إنجليزي)</label><input class="in ltr" id="fa-u" style="width:100%">
+        <label class="f">كلمة المرور</label><input class="in ltr" id="fa-p" type="password" style="width:100%">
+        <div class="acts"><button class="btn pri" id="fa-ok">إنشاء</button><button class="btn" data-close>إلغاء</button></div>`,
+      (m, close) => { $('#fa-ok', m).onclick = () => guard(async () => { await api.signUpFirstAdmin($('#fa-u', m).value, $('#fa-p', m).value, $('#fa-n', m).value); close(); await boot(); }, 'تم إنشاء الحساب'); }); };
+  }
+  async function logout() { await api.signOut(); S.me = null; lastPage = null; if (api.mode === 'demo') { location.hash = ''; boot(); } else loginView(); }
+
+  let unsub = null, poll = null;
+  async function boot() {
+    let me = null;
+    try { me = await api.me(); } catch (e) { console.error(e); }
+    if (!me) return loginView();
+    if (me.pending) return loginView('هذا الحساب غير مفعّل');
+    if (!me.active) return loginView('الحساب موقوف');
+    S.me = me;
+    await loadRef();
+    lastPage = null;
+    await render();
+    updateNeed();
+    if (unsub) unsub();
+    let t;
+    unsub = api.subscribe(() => { clearTimeout(t); t = setTimeout(onLive, 300); });
+    clearInterval(poll); poll = setInterval(onLive, api.mode === 'live' ? 15000 : 60000);
+  }
+  async function onLive() {
+    updateNeed();
+    if ($('.ov')) return;
+    const { page } = route();
+    if (page === 'inbox') { await loadConvs(); await loadChat(); }
+    else if (page === 'today') render();
+  }
+  boot();
+})();

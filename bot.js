@@ -1,0 +1,257 @@
+// WhatsApp booking assistant for the clinic.
+// Plain JavaScript module shared by the server (Supabase edge function) and the demo in the browser.
+// The same file is copied to www/bot.js – edit it here and run tests/sync-bot.sh.
+
+const OFFSET = 3 * 3600000; // Asia/Riyadh, no daylight saving
+const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+
+export const ymd = (t) => new Date(new Date(t).getTime() + OFFSET).toISOString().slice(0, 10);
+export const dowOf = (day) => new Date(day + 'T12:00:00Z').getUTCDay();
+export const atRiyadh = (day, hm) => new Date(`${day}T${String(hm).slice(0, 5)}:00+03:00`);
+export const addDays = (day, n) => { const d = new Date(day + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+export function dayLabel(day) { const [, m, d] = day.split('-').map(Number); return `${DAYS[dowOf(day)]} ${d} ${MONTHS[m - 1]}`; }
+export function timeLabel(t) {
+  const r = new Date(new Date(t).getTime() + OFFSET); let h = r.getUTCHours(); const mi = r.getUTCMinutes();
+  const ap = h < 12 ? 'ص' : 'م'; h = h % 12 || 12;
+  return `${h}:${String(mi).padStart(2, '0')} ${ap}`;
+}
+const hmLabel = (hm) => timeLabel(atRiyadh('2026-01-01', hm));
+const money = (n) => `${Number(n || 0).toLocaleString('en-US')} ر.س`;
+const cut = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+
+/** Free start times on one day for a service of `duration` minutes. */
+export function freeSlots({ day, duration, hours, busy, step = 30, now = new Date(), leadMin = 60 }) {
+  const h = (hours || []).find((x) => x.dow === dowOf(day) && x.active);
+  if (!h) return [];
+  const shifts = [[h.open1, h.close1], [h.open2, h.close2]].filter(([o, c]) => o && c);
+  const earliest = new Date(now).getTime() + leadMin * 60000;
+  const out = [];
+  for (const [o, c] of shifts) {
+    const end = atRiyadh(day, c).getTime();
+    for (let t = atRiyadh(day, o).getTime(); t + duration * 60000 <= end; t += step * 60000) {
+      if (t < earliest) continue;
+      const e = t + duration * 60000;
+      if ((busy || []).some((b) => new Date(b.starts_at).getTime() < e && t < new Date(b.ends_at).getTime())) continue;
+      out.push(new Date(t));
+    }
+  }
+  return out;
+}
+
+/** Opening hours as short Arabic lines, days with the same hours grouped. */
+export function hoursText(hours) {
+  const groups = new Map();
+  for (let d = 6; d < 13; d++) { // start the week on Saturday
+    const h = (hours || []).find((x) => x.dow === d % 7);
+    if (!h || !h.active) continue;
+    const k = [[h.open1, h.close1], [h.open2, h.close2]].filter(([o, c]) => o && c).map(([o, c]) => `${hmLabel(o)} – ${hmLabel(c)}`).join(' و ');
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(DAYS[d % 7]);
+  }
+  return [...groups].map(([k, days]) => `${days.join('، ')}: ${k}`).join('\n') || 'يرجى التواصل لمعرفة أوقات العمل';
+}
+
+// ---------- WhatsApp message builders ----------
+export const msgText = (body) => ({ type: 'text', text: { body }, preview: body });
+export function msgList(body, button, rows, title = 'اختاري') {
+  return {
+    type: 'interactive',
+    interactive: { type: 'list', body: { text: body }, action: { button: cut(button, 20), sections: [{ title: cut(title, 24), rows: rows.slice(0, 10).map((r) => ({ id: r.id, title: cut(r.title, 24), ...(r.description ? { description: cut(r.description, 72) } : {}) })) }] } },
+    preview: body + '\n' + rows.slice(0, 10).map((r) => '▫️ ' + r.title).join('\n'),
+  };
+}
+export function msgButtons(body, buttons) {
+  return {
+    type: 'interactive',
+    interactive: { type: 'button', body: { text: body }, action: { buttons: buttons.slice(0, 3).map((b) => ({ type: 'reply', reply: { id: b.id, title: cut(b.title, 20) } })) } },
+    preview: body + '\n' + buttons.slice(0, 3).map((b) => '🔘 ' + b.title).join('  '),
+  };
+}
+
+const KW = [
+  [/(الغاء|إلغاء|الغي|ألغي|اكنسل|كنسل)/, 'm:mine'],
+  [/(مواعيدي|موعدي)/, 'm:mine'],
+  [/(حجز|احجز|أحجز|موعد|ابغى موعد|ابي موعد)/, 'm:book'],
+  [/(عرض|عروض|خصم|تخفيض)/, 'm:offers'],
+  [/(سعر|اسعار|أسعار|بكم|كم السعر|تكلفة)/, 'm:prices'],
+  [/(موقع|وين|لوكيشن|عنوان|دوام|اوقات|أوقات|متى تفتح)/, 'm:info'],
+  [/(دكتور|الدكتورة|اكلم|أكلم|تواصل مع)/, 'm:human'],
+];
+
+export function createBot(store) {
+  async function menu(intro) {
+    const s = await store.settings();
+    const offers = await store.offers(ymd(store.now()));
+    const rows = [{ id: 'm:book', title: '📅 حجز موعد', description: 'اختاري الخدمة واليوم والساعة' }];
+    if (offers.length) rows.push({ id: 'm:offers', title: '🔥 العروض', description: `${offers.length} عرض متاح الآن` });
+    rows.push({ id: 'm:prices', title: '💰 الأسعار' }, { id: 'm:info', title: '📍 الموقع والأوقات' },
+      { id: 'm:mine', title: '🗓️ مواعيدي', description: 'عرض أو إلغاء موعدك' }, { id: 'm:human', title: '👩‍⚕️ التحدث مع الدكتورة' });
+    return [msgList(intro || s.welcome || 'أهلاً بك 🌸 كيف نقدر نخدمك؟', 'القائمة', rows, s.clinic_name || 'العيادة')];
+  }
+
+  async function services() { return (await store.services()).filter((x) => x.active !== false); }
+
+  async function chooseService() {
+    const list = await services();
+    if (!list.length) return [msgText('الحجز غير متاح حالياً، يرجى التواصل لاحقاً.')];
+    if (list.length === 1) return chooseDay({ service: list[0].id });
+    return [msgList('اختاري الخدمة المطلوبة:', 'الخدمات', list.map((x) => ({ id: 's:' + x.id, title: x.name, description: `${money(x.price)} · ${x.duration_min} دقيقة` })), 'الخدمات')];
+  }
+
+  async function ctxSlots(st, fromDay, toDay) {
+    const s = await store.settings();
+    const svc = (await store.services()).find((x) => x.id === st.service);
+    if (!svc) return null;
+    const now = store.now();
+    const first = ymd(now);
+    const busy = await store.busy(atRiyadh(fromDay || first, '00:00').toISOString(), atRiyadh(addDays(toDay || first, 1), '00:00').toISOString());
+    const hours = await store.workHours();
+    const opt = { duration: svc.duration_min, hours, busy, step: Number(s.slot_step) || 30, now, leadMin: Number(s.lead_minutes ?? 60) };
+    return { svc, first, opt };
+  }
+
+  async function chooseDay(st, contact, intro) {
+    const s = await store.settings();
+    const ahead = Number(s.days_ahead) || 14;
+    const c = await ctxSlots(st, null, addDays(ymd(store.now()), ahead));
+    if (!c) return chooseService();
+    if (contact) await store.saveContact({ bot_state: { service: st.service, offer: st.offer || null } });
+    const rows = [];
+    for (let i = 0; i <= ahead && rows.length < 9; i++) {
+      const day = addDays(c.first, i);
+      const n = freeSlots({ day, ...c.opt }).length;
+      if (n) rows.push({ id: 'd:' + day, title: (i === 0 ? 'اليوم · ' : i === 1 ? 'بكرة · ' : '') + dayLabel(day), description: `${n} ${n > 10 ? 'وقتاً متاحاً' : n > 2 ? 'أوقات متاحة' : 'وقت متاح'}` });
+    }
+    if (!rows.length) return [msgText(`للأسف لا توجد مواعيد متاحة لـ ${c.svc.name} خلال الأيام القادمة. اختاري "التحدث مع الدكتورة" من القائمة وسنتواصل معك.`)];
+    return [msgList(`${intro ? intro + '\n\n' : ''}${c.svc.name}\nاختاري اليوم المناسب:`, 'الأيام', rows, 'الأيام المتاحة')];
+  }
+
+  async function chooseTime(st, day, page, intro) {
+    const c = await ctxSlots(st, day, day);
+    if (!c) return chooseService();
+    const all = freeSlots({ day, ...c.opt });
+    if (!all.length) return chooseDay(st, null, 'هذا اليوم امتلأ، اختاري يوماً آخر.');
+    const per = 9; const p = Math.max(0, page || 0);
+    const slice = all.slice(p * per, p * per + per);
+    const rows = slice.map((t) => ({ id: 't:' + t.toISOString(), title: timeLabel(t) }));
+    if (all.length > (p + 1) * per) rows.push({ id: `d:${day}:${p + 1}`, title: '⏭️ أوقات أخرى' });
+    else if (p > 0) rows.push({ id: `d:${day}:0`, title: '⏮️ الأوقات الأولى' });
+    return [msgList(`${intro ? intro + '\n\n' : ''}${dayLabel(day)}\nاختاري الساعة:`, 'الأوقات', rows, 'الأوقات المتاحة')];
+  }
+
+  async function confirmCard(st) {
+    const svc = (await store.services()).find((x) => x.id === st.service);
+    const offer = st.offer ? (await store.offers(ymd(store.now()))).find((o) => o.id === st.offer) : null;
+    const price = offer ? offer.price : svc.price;
+    return [msgButtons(`تأكيد الحجز؟\n💆‍♀️ ${svc.name}${offer ? `\n🔥 ${offer.title}` : ''}\n📅 ${dayLabel(ymd(st.slot))}\n⏰ ${timeLabel(st.slot)}\n💰 ${money(price)}`,
+      [{ id: 'b:yes', title: '✅ تأكيد الحجز' }, { id: 'd:' + ymd(st.slot), title: '🔄 تغيير الوقت' }])];
+  }
+
+  async function book(contact, st) {
+    const s = await store.settings();
+    const svc = (await store.services()).find((x) => x.id === st.service);
+    if (!svc || !st.slot) return chooseService();
+    const offer = st.offer ? (await store.offers(ymd(store.now()))).find((o) => o.id === st.offer) : null;
+    const starts = new Date(st.slot);
+    if (starts.getTime() < store.now().getTime()) return chooseDay(st, contact, 'هذا الوقت فات، اختاري وقتاً آخر.');
+    try {
+      await store.book({ contact_id: contact.id, service_id: svc.id, offer_id: offer ? offer.id : null, starts_at: starts.toISOString(),
+        ends_at: new Date(starts.getTime() + svc.duration_min * 60000).toISOString(), price: offer ? offer.price : svc.price, booked_via: 'bot', status: 'booked' });
+    } catch (e) {
+      if (String(e && (e.message || e)).includes('DOUBLE_BOOKING')) return chooseTime(st, ymd(starts), 0, 'عذراً، هذا الوقت انحجز قبل لحظات 🙏');
+      throw e;
+    }
+    await store.saveContact({ bot_state: null });
+    const loc = s.location_url ? `\n📍 الموقع: ${s.location_url}` : '';
+    return [msgText(`تم حجز موعدك ✅\n💆‍♀️ ${svc.name}\n📅 ${dayLabel(ymd(starts))}\n⏰ ${timeLabel(starts)}\n💰 ${money(offer ? offer.price : svc.price)}${loc}\n\nنرسل لك تذكيراً قبل الموعد بيوم. للإلغاء اكتبي: إلغاء`)];
+  }
+
+  async function mine(contact) {
+    const list = await store.upcoming(contact.id, store.now().toISOString());
+    if (!list.length) return [msgButtons('لا توجد لديك مواعيد قادمة.', [{ id: 'm:book', title: '📅 حجز موعد' }, { id: 'm:menu', title: '↩️ القائمة' }])];
+    const svcs = await store.services();
+    const lines = list.map((a) => `• ${(svcs.find((x) => x.id === a.service_id) || {}).name || 'موعد'}: ${dayLabel(ymd(a.starts_at))} الساعة ${timeLabel(a.starts_at)}`).join('\n');
+    const btns = list.slice(0, 3).map((a) => { const [, m, d] = ymd(a.starts_at).split('-').map(Number); return { id: 'c:' + a.id, title: `إلغاء ${d}/${m} ${timeLabel(a.starts_at).replace(' ', '')}` }; });
+    return [msgButtons(`مواعيدك القادمة:\n${lines}\n\nلإلغاء موعد اضغطي عليه:`, btns)];
+  }
+
+  async function handle(contact, input) {
+    const id = String(input.id || '');
+    const text = String(input.text || '').trim();
+    const st = contact.bot_state || {};
+    const s = await store.settings();
+    if (s.bot_enabled === 'false') return [];
+
+    // talking to the doctor: stay silent unless the patient asks for the menu again (or 24h passed)
+    if (contact.needs_reply) {
+      const back = id.startsWith('m:') || /^(القائمة|قائمة|menu|0)$/i.test(text);
+      if (!back && !id.startsWith('r:') && !id.startsWith('o:')) return [];
+      await store.saveContact({ needs_reply: false, bot_state: null });
+    }
+
+    // buttons from templates (reminder, offers)
+    if (id.startsWith('r:confirm:')) { const ok = await store.setApptStatus(id.slice(10), 'confirmed', contact.id); return [msgText(ok ? 'تم تأكيد موعدك ✅ ننتظرك 🌸' : 'لم نجد الموعد، اكتبي "مواعيدي" للتأكد.')]; }
+    if (id.startsWith('r:cancel:') || id.startsWith('c:')) {
+      const ok = await store.setApptStatus(id.startsWith('c:') ? id.slice(2) : id.slice(9), 'cancelled', contact.id);
+      return [msgButtons(ok ? 'تم إلغاء موعدك. تحبين نحجز لك وقتاً آخر؟' : 'لم نجد الموعد.', [{ id: 'm:book', title: '📅 حجز موعد جديد' }, { id: 'm:menu', title: '↩️ القائمة' }])];
+    }
+    if (id === 'o:stop') { await store.saveContact({ opt_out: true }); return [msgText('تم إيقاف رسائل العروض. نقدر نخدمك في أي وقت 🌸')]; }
+    if (id.startsWith('o:')) {
+      const offer = (await store.offers(ymd(store.now()))).find((o) => o.id === id.slice(2));
+      if (!offer) return menu('هذا العرض انتهى 🙏 هذه القائمة:');
+      if (!offer.service_id) { await store.saveContact({ needs_reply: true }); return [msgText(`🔥 ${offer.title}\n${offer.details || ''}\nتم تحويلك للدكتورة لإكمال الحجز.`)]; }
+      return chooseDay({ service: offer.service_id, offer: offer.id }, contact, `🔥 ${offer.title}\n${offer.details ? offer.details + '\n' : ''}💰 ${money(offer.price)}${offer.old_price ? ` بدل ${money(offer.old_price)}` : ''}`);
+    }
+
+    // list / button replies of our own messages
+    if (id === 'm:menu') return menu();
+    if (id === 'm:book') return chooseService();
+    if (id.startsWith('s:')) return chooseDay({ service: id.slice(2) }, contact);
+    if (id.startsWith('d:')) {
+      const [, day, page] = id.split(':');
+      if (!st.service) return chooseService();
+      return chooseTime(st, day, Number(page) || 0);
+    }
+    if (id.startsWith('t:')) {
+      if (!st.service) return chooseService();
+      const next = { ...st, slot: id.slice(2) };
+      if (!contact.name) { await store.saveContact({ bot_state: { ...next, step: 'name' } }); return [msgText('ممتاز 👍 اكتبي اسمك الكامل لإكمال الحجز:')]; }
+      await store.saveContact({ bot_state: next });
+      return confirmCard(next);
+    }
+    if (id === 'b:yes') return book(contact, st);
+    if (id === 'm:prices') {
+      const list = await services();
+      return [msgButtons(`💰 الأسعار:\n${list.map((x) => `• ${x.name}: ${money(x.price)}`).join('\n')}`, [{ id: 'm:book', title: '📅 حجز موعد' }, { id: 'm:menu', title: '↩️ القائمة' }])];
+    }
+    if (id === 'm:info') {
+      const hours = await store.workHours();
+      return [msgButtons(`📍 ${s.clinic_name || 'العيادة'}${s.address ? '\n' + s.address : ''}${s.location_url ? '\nالموقع: ' + s.location_url : ''}\n\n🕐 أوقات العمل:\n${hoursText(hours)}`, [{ id: 'm:book', title: '📅 حجز موعد' }, { id: 'm:menu', title: '↩️ القائمة' }])];
+    }
+    if (id === 'm:offers') {
+      const offers = await store.offers(ymd(store.now()));
+      if (!offers.length) return menu('لا توجد عروض حالياً، تابعينا قريباً 🌸');
+      return [msgList('🔥 العروض الحالية:', 'العروض', offers.map((o) => { const [, m, d] = o.ends_on.split('-').map(Number); return { id: 'o:' + o.id, title: o.title, description: `${money(o.price)}${o.old_price ? ' بدل ' + money(o.old_price) : ''} · حتى ${d}/${m}` }; }), 'العروض')];
+    }
+    if (id === 'm:mine') return mine(contact);
+    if (id === 'm:human') {
+      await store.saveContact({ needs_reply: true, bot_state: null });
+      return [msgText('تم تحويل رسالتك للدكتورة 👩‍⚕️ بترد عليك بأقرب وقت.\nاكتبي سؤالك هنا.\n(للرجوع للقائمة اكتبي: القائمة)')];
+    }
+
+    // free text
+    if (st.step === 'name' && text) {
+      const name = text.replace(/[\r\n]+/g, ' ').slice(0, 40);
+      if (name.length < 2) return [msgText('اكتبي اسمك من فضلك:')];
+      contact.name = name;
+      const next = { ...st, step: null };
+      await store.saveContact({ name, bot_state: next });
+      return confirmCard(next);
+    }
+    if (text) for (const [re, to] of KW) if (re.test(text)) return handle(contact, { id: to });
+    return menu();
+  }
+
+  return { handle };
+}
