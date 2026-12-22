@@ -165,12 +165,13 @@
         if (k === 'more') return `<button data-more class="${['patients', 'patient', 'reports', 'links', 'admin'].includes(page) ? 'on' : ''}"><span class="ic">☰</span>المزيد</button>`;
         const [, ic, l] = NAV.find((n) => n[0] === k);
         return `<button data-go="${k}" class="${on(k)}"><span class="ic">${ic}</span>${l}${badge(k)}</button>`;
-      }).join('')}</nav>
+      }).join('')}${can('today') ? '<button class="nav-add" data-newappt aria-label="موعد جديد"><span>＋</span></button>' : ''}</nav>
     </div>`;
   }
   function bindShell() {
     $$('[data-go]').forEach((b) => (b.onclick = () => (location.hash = b.dataset.go)));
     $('[data-logout]').onclick = logout;
+    const na = $('[data-newappt]'); if (na) na.onclick = () => addAppt({ day: S.day < today() ? today() : S.day });
     const more = $('[data-more]');
     if (more) more.onclick = () => modal(`<h2>المزيد</h2><div class="more-grid">
         ${NAV.slice(3).filter(([k]) => can(k)).map(([k, ic, l]) => `<button class="btn" data-g="${k}">${ic} ${l}</button>`).join('')}
@@ -202,8 +203,67 @@
   }
 
   // ================================================================== TODAY (the appointment book)
+  // ---------- phone home (v3): one screen = colourful day strip + today's line-up + big ＋ ----------
+  const fWk = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', { timeZone: TZ, weekday: 'short' });
+  const fDn = new Intl.DateTimeFormat('en-US-u-ca-gregory', { timeZone: TZ, day: 'numeric' });
+  async function mobileHome(el) {
+    const day = S.day, t0 = today();
+    const first = addDays(t0, -1), last = addDays(t0, 14);
+    const from = day < first ? day : first, to = day >= last ? addDays(day, 1) : last;
+    const [list, blocks, waiting] = await Promise.all([
+      api.rows('appointments', { select: '*, contacts(id,name,wa_name,phone,last_inbound_at,strikes)', gte: { starts_at: dayStart(from) }, lt: { starts_at: dayStart(to) }, order: ['starts_at'] }),
+      api.rows('blocks', { lt: { starts_at: dayStart(to) }, gt: { ends_at: dayStart(from) } }),
+      api.rows('waitlist', { select: 'id', eq: { status: 'waiting' } }).catch(() => []),
+    ]);
+    const days = Array.from({ length: 15 }, (_, i) => addDays(first, i));
+    if (!days.includes(day)) { if (day < first) days.unshift(day); else days.push(day); }
+    const of = (d) => list.filter((a) => ymdOf(a.starts_at) === d);
+    const stats = Object.fromEntries(days.map((d) => [d, dayStats(d, of(d), blocks)]));
+    const st = stats[day], live = st.live, isToday = day === t0;
+    const open = (a) => ['booked', 'confirmed', 'arrived'].includes(a.status);
+    const left = live.filter(open).length, unconf = live.filter((a) => a.status === 'booked').length;
+    const income = live.filter((a) => a.status !== 'no_show').reduce((t, a) => t + Number(a.price || 0), 0);
+    const next = isToday ? live.find((a) => open(a) && (minsOf(a.ends_at) || 1440) > st.nowMin) : null;
+    const step = Number(S.settings.slot_step) || 30;
+    const items = [...live.map((a) => ({ m: minsOf(a.starts_at), a })), ...st.gaps.filter(([g0, g1]) => g1 - g0 >= step).map((g) => ({ m: g[0], g }))].sort((x, y) => x.m - y.m || (x.g ? 1 : -1));
+    let nowDone = !isToday || st.closed;
+    const tt = (iso) => { const [h, ap] = t12(iso).split(' '); return `<b>${esc(h)}</b><small>${esc(ap || '')}</small>`; };
+    const rows = items.map((it) => {
+      let pre = '';
+      if (!nowDone && it.m > st.nowMin) { nowDone = true; pre = `<div class="m-now"><span>الآن ${esc(minLabel(st.nowMin))}</span></div>`; }
+      if (it.g) return `${pre}<button class="m-gap" data-free="${at(day, hmStr(it.g[0]))}"><span class="m-plus">＋</span><span class="grow">فاضي ${esc(minLabel(it.g[0]))} – ${esc(minLabel(it.g[1]))}</span><i>${durTxt(it.g[1] - it.g[0])}</i></button>`;
+      const a = it.a, sv = svc(a.service_id);
+      return `${pre}<div class="m-ap st-${a.status} ${next && next.id === a.id ? 'next' : ''}" data-more-a="${a.id}" style="--c:${svcColor(a.service_id)}" role="button" tabindex="0">
+        <span class="m-t">${tt(a.starts_at)}</span>
+        <span class="m-who"><b>${esc(nameOf(a.contacts))}${badges(a)}</b><small><em>${esc(sv ? sv.name : '')}</em> ${priceOf(a)}</small></span>
+        ${open(a) && day <= t0 ? `<button class="m-ok" data-done="${a.id}" aria-label="حضرت">✓</button>` : `<span class="pill st-${a.status}">${APPT[a.status].replace(/ [✓✅]/, '')}</span>`}</div>`;
+    }).join('');
+    const title = isToday ? 'اليوم' : dayName(day);
+    el.innerHTML = `<div class="m-home">
+      <div class="m-hero"><i class="m-blob b1"></i><i class="m-blob b2"></i>
+        <div class="m-hr"><div class="grow"><span class="m-tag">${esc(title)}</span><h1>${esc(fDate.format(new Date(at(day, '12:00'))))}</h1>
+          <p>${st.closed ? '🌿 العيادة مغلقة' : next ? `⏭️ الجاية: <b>${esc(nameOf(next.contacts))}</b> · ${esc(t12(next.starts_at))}` : live.length ? (left ? `${left} موعد باقي` : '✅ خلصت مواعيد اليوم') : 'ما فيه مواعيد'}${waiting.length ? ` · 🔔 ${waiting.length} انتظار` : ''}</p></div>
+          <div class="ring" style="--p:${st.fill}"><div><b>${st.fill}%</b><small>امتلاء</small></div></div></div>
+        <div class="m-k"><div><b>${live.length}</b><small>موعد</small></div><div><b>${left}</b><small>باقي</small></div><div><b>${st.closed ? '—' : durTxt(st.gaps.reduce((t, [g0, g1]) => t + g1 - g0, 0)).replace(/ (س|د)/g, '$1')}</b><small>فاضي</small></div>
+          <div class="${unconf ? 'warn' : ''}"><b>${unconf ? unconf : (income ? Number(income).toLocaleString('en-US') : '0')}</b><small>${unconf ? 'لم تؤكد' : 'ر.س'}</small></div></div>
+      </div>
+      <div class="m-days" id="m-days">${days.map((d) => { const x = stats[d]; return `<button data-day="${d}" class="${d === day ? 'on' : ''} ${d === t0 ? 'today' : ''} ${x.closed ? 'off' : ''}"><small>${d === t0 ? 'اليوم' : esc(fWk.format(new Date(at(d, '12:00'))))}</small><b>${fDn.format(new Date(at(d, '12:00')))}</b><span class="m-n ${x.live.length ? '' : 'z'}">${x.closed ? '🌿' : x.live.length || '·'}</span><i style="--f:${x.fill}%"></i></button>`; }).join('')}
+        <label class="m-cal" aria-label="اختيار يوم">📆<input type="date" id="td-date" value="${day}"></label></div>
+      <div class="m-list">${rows || ''}${!items.length ? `<div class="m-empty">${st.closed ? '🌿<b>يوم إجازة</b>' : day < t0 ? '<b>ما كان فيه مواعيد</b>' : '🌸<b>اليوم فاضي</b><small>اضغطي ＋ لإضافة موعد</small>'}</div>` : ''}</div>
+      ${of(day).some((a) => a.status === 'cancelled') ? `<div class="m-cxl">ملغية: ${of(day).filter((a) => a.status === 'cancelled').map((a) => `${esc(t12(a.starts_at))} ${esc(nameOf(a.contacts))}`).join(' · ')}</div>` : ''}
+</div>`;
+    const go = (d) => { S.day = d; pageToday(el); };
+    $$('[data-day]', el).forEach((b) => (b.onclick = () => go(b.dataset.day)));
+    const on = $('#m-days .on', el); if (on) { const box = $('#m-days', el); box.scrollLeft = on.offsetLeft - (box.clientWidth - on.offsetWidth) / 2; }
+    $('#td-date', el).onchange = (e) => e.target.value && go(e.target.value);
+    $$('[data-free]', el).forEach((b) => (b.onclick = () => addAppt({ day, time: b.dataset.free })));
+    $$('[data-done]', el).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); setStatus(list.find((a) => a.id === b.dataset.done), 'done'); }));
+    $$('[data-more-a]', el).forEach((b) => (b.onclick = () => apptMenu(list.find((a) => a.id === b.dataset.moreA))));
+  }
+
   async function pageToday(el) {
-    const view = S.view || (innerWidth < 700 ? 'agenda' : 'board');
+    if (innerWidth < 700) return mobileHome(el);
+    const view = S.view || 'board';
     const agenda = view === 'agenda';
     const day = S.day;
     const week = view === 'week';
@@ -499,6 +559,7 @@
       <label class="f">الخدمة</label>
       <div class="chips" id="ad-svc">${services.map((s) => `<button class="chip" data-s="${s.id}">${esc(s.name)}</button>`).join('')}</div>
       <label class="f">اليوم</label>
+      <div class="chips" id="ad-dq">${Array.from({ length: 5 }, (_, i) => addDays(today(), i)).map((d) => `<button class="chip" data-dq="${d}">${esc(dayName(d))}</button>`).join('')}</div>
       <div class="row"><input type="date" class="in" id="ad-day" value="${day || today()}" style="width:auto"><span class="muted" id="ad-dayname"></span></div>
       <label class="f">الوقت (الأوقات الفاضية فقط)</label>
       <div class="chips" id="ad-times"><span class="muted">اختاري الخدمة أولاً</span></div>
@@ -541,7 +602,10 @@
         $$('[data-t]', box).forEach((b) => (b.onclick = () => { picked = b.dataset.t; $$('[data-t]', box).forEach((x) => x.classList.toggle('on', x === b)); }));
       }
       $$('#ad-svc .chip', m).forEach((b) => (b.onclick = () => pickSvc(b.dataset.s)));
-      $('#ad-day', m).onchange = () => { picked = null; loadTimes(); };
+      const markDq = () => $$('[data-dq]', m).forEach((b) => b.classList.toggle('on', b.dataset.dq === $('#ad-day', m).value));
+      $$('[data-dq]', m).forEach((b) => (b.onclick = () => { $('#ad-day', m).value = b.dataset.dq; picked = null; markDq(); loadTimes(); }));
+      markDq();
+      $('#ad-day', m).onchange = () => { picked = null; markDq(); loadTimes(); };
       if (sid) pickSvc(sid); else if (services.length === 1) pickSvc(services[0].id); else loadTimes();
       const ph = $('#ad-phone', m);
       if (ph) ph.addEventListener('input', async () => {
