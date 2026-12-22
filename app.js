@@ -357,7 +357,7 @@
       ${st.closed && !st.live.length ? '' : ribbon(day, st, dayList)}</div>`;
   }
   function dayBoard(day, appts, blocks) {
-    const PX = 3; // pixels per minute
+    const PX = 2.2; // pixels per minute; each patient is one slim line (Ali, 23 Dec)
     const st = dayStats(day, appts, blocks);
     const { shifts, lo, hi, blk, gaps } = st;
     const y = (m) => (m - lo) * PX + 14;
@@ -369,16 +369,16 @@
     if (hi > t) html += `<div class="tl-off" style="top:${y(t)}px;height:${(hi - t) * PX}px"><span>خارج الدوام</span></div>`;
     for (const [bs, be] of blk) { const a0 = Math.max(bs, lo), a1 = Math.min(be, hi); if (a1 > a0) html += `<div class="tl-blk" style="top:${y(a0)}px;height:${(a1 - a0) * PX}px">🌿 مغلق</div>`; }
     for (const [gs, ge] of gaps) {
-      const hgt = Math.max((ge - gs) * PX - 4, 22);
-      html += `<button class="tl-gap ${hgt < 40 ? 'thin' : ''}" data-free="${at(day, hmStr(gs))}" style="top:${y(gs) + 2}px;height:${hgt}px"><span class="g-plus">＋</span><span class="g-txt">فراغ ${esc(minLabel(gs))} – ${esc(minLabel(ge))}</span><span class="g-dur">${durTxt(ge - gs)}</span></button>`;
+      const hgt = Math.min(Math.max((ge - gs) * PX - 4, 18), 24);
+      html += `<button class="tl-gap thin" data-free="${at(day, hmStr(gs))}" style="top:${y(gs) + 2}px;height:${hgt}px"><span class="g-plus">＋</span><span class="g-txt">فراغ ${esc(minLabel(gs))} – ${esc(minLabel(ge))}</span><span class="g-dur">${durTxt(ge - gs)}</span></button>`;
     }
     for (const a of st.live) {
-      const s = svc(a.service_id); const sm = minsOf(a.starts_at), em = minsOf(a.ends_at) || 24 * 60; const hgt = Math.max((em - sm) * PX - 3, 24);
-      const thin = hgt < 58; const act = ['booked', 'confirmed', 'arrived'].includes(a.status);
+      const s = svc(a.service_id); const sm = minsOf(a.starts_at), em = minsOf(a.ends_at) || 24 * 60; const hgt = Math.min(Math.max((em - sm) * PX - 2, 20), 28);
+      const thin = true; const act = ['booked', 'confirmed', 'arrived'].includes(a.status);
       const name = nameOf(a.contacts);
       html += `<div class="tl-a ap st-${a.status} ${thin ? 'thin' : ''}" data-more-a="${a.id}" style="--c:${svcColor(a.service_id)};top:${y(sm) + 1}px;height:${hgt}px" role="button" tabindex="0">
         <span class="ap-av">${esc(initial(name))}</span>
-        <div class="ap-main"><div class="ap-l1"><b class="ap-name">${esc(name)}</b>${badges(a)}${thin ? `<span class="ap-time">${esc(t12(a.starts_at))}</span><span class="ap-svc">${esc(s ? s.name : '')}</span>` : ''}</div>
+        <div class="ap-main"><div class="ap-l1"><b class="ap-name">${esc(name)}</b>${badges(a)}${thin ? `<span class="ap-time">${esc(t12(a.starts_at))}</span><span class="ap-svc">${esc(s ? s.name : '')}</span><span class="ap-pr">${priceOf(a)}</span>` : ''}</div>
           ${thin ? '' : `<div class="ap-l2"><span class="ap-time">🕒 ${esc(t12(a.starts_at))} – ${esc(t12(a.ends_at))}</span><span class="ap-svc">${esc(s ? s.name : '')}</span><span class="ap-pr">${priceOf(a)}</span>${a.offer_id ? '<span class="ap-offer">🔥 عرض</span>' : ''}<span class="ap-src">${srcOf(a)}</span></div>`}</div>
         <span class="pill st-${a.status}">${APPT[a.status].replace(/ [✓✅]/, '')}</span>
         ${act ? `<span class="tl-act"><button class="r-btn ok" data-done="${a.id}" title="حضرت" aria-label="حضرت">✓</button><button class="r-btn no" data-noshow="${a.id}" title="ما حضرت" aria-label="ما حضرت">✕</button></span>` : ''}</div>`;
@@ -413,7 +413,7 @@
     }).join('')}</div>`;
   }
   function weekBoard(day, appts, blocks) {
-    const PX = 0.9;
+    const PX = 0.8;
     const days = Array.from({ length: 7 }, (_, i) => addDays(day, i));
     let lo = 24 * 60, hi = 0;
     days.forEach((d) => { const r = dayRange(d, appts.filter((a) => ymdOf(a.starts_at) === d)); lo = Math.min(lo, r.lo); hi = Math.max(hi, r.hi); });
@@ -426,7 +426,7 @@
       for (const [o, c] of st.shifts) { if (o > t) inner += `<div class="tl-off" style="top:${y(t)}px;height:${(o - t) * PX}px"></div>`; t = Math.max(t, c); }
       if (hi > t) inner += `<div class="tl-off" style="top:${y(t)}px;height:${(hi - t) * PX}px"></div>`;
       for (const [bs, be] of st.blk) { const a0 = Math.max(bs, lo), a1 = Math.min(be, hi); if (a1 > a0) inner += `<div class="tl-off blk" style="top:${y(a0)}px;height:${(a1 - a0) * PX}px"></div>`; }
-      for (const a of st.live) { const sm = minsOf(a.starts_at), em = minsOf(a.ends_at) || 24 * 60; inner += `<div class="wk-a st-${a.status}" data-more-a="${a.id}" title="${esc(t12(a.starts_at) + ' ' + nameOf(a.contacts))}" style="--c:${svcColor(a.service_id)};top:${y(sm)}px;height:${Math.max((em - sm) * PX - 1, 9)}px">${esc(nameOf(a.contacts).split(' ')[0])}</div>`; }
+      for (const a of st.live) { const sm = minsOf(a.starts_at), em = minsOf(a.ends_at) || 24 * 60; inner += `<div class="wk-a st-${a.status}" data-more-a="${a.id}" title="${esc(t12(a.starts_at) + ' ' + nameOf(a.contacts))}" style="--c:${svcColor(a.service_id)};top:${y(sm)}px;height:${Math.min(Math.max((em - sm) * PX - 1, 7), 14)}px">${esc(nameOf(a.contacts).split(' ')[0])}</div>`; }
       const n = st.live.length;
       const tag = off ? '<span class="wk-tag off">مغلق</span>' : st.fill < 35 ? '<span class="wk-tag light">خفيف</span>' : st.fill >= 80 ? '<span class="wk-tag full">ممتلئ</span>' : '';
       return `<div class="wk-col ${off ? 'off' : ''} ${d === today() ? 'today' : ''}"><button class="wk-h" data-wday="${d}"><b>${d === today() ? 'اليوم' : dayName(d)}</b><span>${esc(fShort.format(new Date(at(d, '12:00'))))}</span>

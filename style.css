@@ -518,3 +518,17 @@ select.in.mini { width: auto; }
 .pchip.off { background: #fee2e2; border-color: #fca5a5; color: #991b1b; text-decoration: line-through; }
 .pchip.all { background: #ffe9b3; border-color: #f3cf6b; color: #7a5b00; cursor: default; }
 .pchip input { margin: 0; }
+
+/* v2.9 slim one-line patients on the day and week boards (Ali: "سطر ناعم") */
+.ap.thin { border-radius: 8px; box-shadow: none; border-inline-start-width: 4px; padding-inline: 8px; background: color-mix(in srgb, var(--c) 7%, #fff); border-color: color-mix(in srgb, var(--c) 20%, #fff); }
+.ap.thin:hover { transform: none; box-shadow: 0 4px 12px -8px color-mix(in srgb, var(--c) 70%, transparent); }
+.ap.thin .ap-av { width: 18px; height: 18px; border-radius: 6px; font-size: 11px; }
+.ap.thin .ap-name { font-size: 13px; font-weight: 700; }
+.ap.thin .ap-time, .ap.thin .ap-svc, .ap.thin .ap-pr { font-size: 11.5px; }
+.ap.thin .ap-pr { color: #64748b; font-weight: 600; }
+.ap.thin .r-btn { width: 22px; height: 18px; border-radius: 6px; font-size: 11px; }
+.ap.thin .pill { font-size: 10px; padding: 0 6px; }
+.tl-gap.thin { border-width: 1px; border-radius: 8px; font-size: 12px; background: rgba(240,253,250,.6); }
+.tl-gap.thin .g-plus { width: 16px; height: 16px; border-radius: 5px; font-size: 11px; }
+.tl-gap.thin .g-dur { font-size: 10.5px; padding: 0 6px; }
+.wk-a { border-radius: 4px; font-size: 9.5px; line-height: 13px; font-weight: 600; border-inline-start-width: 2px; background: color-mix(in srgb, var(--c) 14%, #fff); }
