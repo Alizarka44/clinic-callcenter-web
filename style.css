@@ -439,3 +439,26 @@ select.in.mini { width: auto; }
   .wk { grid-template-columns: repeat(7, 118px); overflow-x: auto; padding-bottom: 6px; }
   .view-tabs { display: flex; } .view-tabs button { flex: 1; padding: 7px 6px; }
 }
+
+/* ================= v2.3: patients from the phone book ================= */
+.pt-search { display: flex; align-items: center; gap: 8px; background: #fff; border: 2px solid #99f6e4; border-radius: 14px; padding: 2px 12px; }
+.pt-search:focus-within { border-color: #14b8a6; box-shadow: 0 0 0 4px rgba(20,184,166,.15); }
+.pt-search .in { border: 0; box-shadow: none; flex: 1; padding: 10px 0; font-size: 16px; background: none; outline: none; }
+.pt-res { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; max-height: 260px; overflow: auto; }
+.pt-row { display: flex; align-items: center; gap: 10px; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 7px 10px; cursor: pointer; text-align: right; width: 100%; }
+.pt-row:hover { border-color: #5eead4; background: #f0fdfa; }
+.pt-row .grow, .pt-chosen .grow { flex: 1; min-width: 0; }
+.pt-row .av, .pt-chosen .av { width: 34px; height: 34px; background: linear-gradient(135deg, #5eead4, #0d9488); color: #fff; }
+.pt-go { font-size: 12px; font-weight: 700; color: #0f766e; background: #ccfbf1; padding: 3px 10px; border-radius: 999px; }
+.pt-none { padding: 6px 2px; }
+.pt-chosen { display: flex; align-items: center; gap: 10px; background: linear-gradient(135deg, #f0fdfa, #ecfeff); border: 1.5px solid #5eead4; border-radius: 14px; padding: 10px 12px; }
+.linkbtn { background: none; border: 0; color: var(--pri); font-weight: 700; cursor: pointer; padding: 8px 0 0; font-size: 14px; }
+.imp-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin: 12px 0; }
+.imp-opt { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; background: #fff; border: 1.5px solid var(--line); border-radius: 16px; padding: 16px 12px; cursor: pointer; transition: all .15s; }
+.imp-opt:hover { border-color: #14b8a6; background: #f0fdfa; transform: translateY(-1px); }
+.imp-opt .io-ic { font-size: 30px; } .imp-opt small { color: var(--mut); font-size: 12px; }
+.imp-sum { display: flex; gap: 10px; margin: 6px 0 10px; }
+.imp-sum > div { flex: 1; background: linear-gradient(135deg, #0f766e, #155e75); color: #fff; border-radius: 14px; padding: 10px; text-align: center; }
+.imp-sum b { display: block; font-size: 24px; } .imp-sum small { opacity: .85; }
+.imp-list { max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 12px; }
+.imp-list > div { display: flex; justify-content: space-between; gap: 8px; padding: 6px 10px; border-bottom: 1px solid #f1f5f9; font-size: 14px; }

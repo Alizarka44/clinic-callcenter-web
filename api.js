@@ -316,6 +316,17 @@
       async remove(table, id) { load(); db[table] = db[table].filter((x) => x.id !== id); save(); emit(table); },
       async rpc(name, args) {
         load();
+        if (name === 'import_contacts') {
+          let added = 0, updated = 0, skipped = 0;
+          for (const it of args.items || []) {
+            const ph = String(it.phone || '').replace(/[^0-9]/g, ''); const nm = String(it.name || '').trim() || null;
+            if (!/^[0-9]{8,15}$/.test(ph)) { skipped++; continue; }
+            const c = db.contacts.find((x) => x.phone === ph);
+            if (!c) { db.contacts.push({ id: uid(), phone: ph, name: nm, source: 'phonebook', stage: 'attended', unread: 0, created_at: now(), strikes: 0 }); added++; }
+            else if (!c.name && nm) { c.name = nm; updated++; } else skipped++;
+          }
+          save(); emit('contacts'); return { added, updated, skipped };
+        }
         if (name === 'mark_read') { const c = db.contacts.find((x) => x.id === args.p_contact); if (c) c.unread = 0; save(); return null; }
         const inR = (iso) => { const d = riyadhDate(iso); return d >= args.p_from && d <= args.p_to; };
         const by = (arr, f) => arr.reduce((o, x) => { const k = f(x); o[k] = (o[k] || 0) + 1; return o; }, {});

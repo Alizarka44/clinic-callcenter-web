@@ -12,7 +12,7 @@
   // ------------------------------------------------------------------ constants
   const SOURCES = {
     instagram: ['انستغرام', '📸'], snapchat: ['سناب شات', '👻'], tiktok: ['تيك توك', '🎵'], google: ['قوقل', '🔎'],
-    x: ['إكس', '✖️'], referral: ['توصية', '🤝'], walkin: ['زيارة / اتصال', '📞'], whatsapp: ['واتساب', '💬'], other: ['أخرى', '•'],
+    x: ['إكس', '✖️'], referral: ['توصية', '🤝'], walkin: ['زيارة / اتصال', '📞'], phonebook: ['جهات الجوال', '📇'], whatsapp: ['واتساب', '💬'], other: ['أخرى', '•'],
   };
   const APPT = { booked: 'محجوز', confirmed: 'مؤكد ✓', arrived: 'وصلت', done: 'حضرت ✅', no_show: 'ما حضرت', cancelled: 'ملغي' };
   const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
@@ -236,6 +236,8 @@
     $$('[data-more-a]', el).forEach((b) => (b.onclick = () => apptMenu(list.find((a) => a.id === b.dataset.moreA))));
   }
 
+  const CHANNELS = { call: '📞 اتصال', walkin: '🚶 حضور', whatsapp: '💬 واتساب' };
+  const srcOf = (a) => (a.booked_via === 'bot' ? '🤖 حجز تلقائي' : CHANNELS[a.channel] || '✍️ يدوي');
   const priceOf = (a) => (a.price == null ? 'السعر بعد الكشف' : money(a.price));
   const badges = (a) => {
     const c = a.contacts || {};
@@ -248,7 +250,7 @@
       return `<div class="slot st-${a.status}" data-id="${a.id}">
         <div class="tm">${esc(t12(a.starts_at))}</div>
         <div class="who"><b>${esc(nameOf(c))}</b>${badges(a)}
-          <div class="muted">${esc(s ? s.name : '')} · ${priceOf(a)}${a.offer_id ? ' · 🔥 عرض' : ''} · ${a.booked_via === 'bot' ? '🤖 واتساب' : '✍️ يدوي'}${a.status === 'confirmed' ? ' · أكّدت الحضور' : ''}</div>
+          <div class="muted">${esc(s ? s.name : '')} · ${priceOf(a)}${a.offer_id ? ' · 🔥 عرض' : ''} · ${srcOf(a)}${a.status === 'confirmed' ? ' · أكّدت الحضور' : ''}</div>
           ${a.notes ? `<div class="muted">📝 ${esc(a.notes)}</div>` : ''}</div>
         <div class="st">${['done', 'no_show', 'cancelled'].includes(a.status) ? `<span class="chip st-${a.status}">${APPT[a.status]}</span>`
           : `<button class="btn sm ok" data-done="${a.id}">✅ حضرت</button><button class="btn sm" data-noshow="${a.id}">ما حضرت</button>`}
@@ -358,7 +360,7 @@
       html += `<div class="tl-a ap st-${a.status} ${thin ? 'thin' : ''}" data-more-a="${a.id}" style="--c:${svcColor(a.service_id)};top:${y(sm) + 1}px;height:${hgt}px" role="button" tabindex="0">
         <span class="ap-av">${esc(initial(name))}</span>
         <div class="ap-main"><div class="ap-l1"><b class="ap-name">${esc(name)}</b>${badges(a)}${thin ? `<span class="ap-time">${esc(t12(a.starts_at))}</span><span class="ap-svc">${esc(s ? s.name : '')}</span>` : ''}</div>
-          ${thin ? '' : `<div class="ap-l2"><span class="ap-time">🕒 ${esc(t12(a.starts_at))} – ${esc(t12(a.ends_at))}</span><span class="ap-svc">${esc(s ? s.name : '')}</span><span class="ap-pr">${priceOf(a)}</span>${a.offer_id ? '<span class="ap-offer">🔥 عرض</span>' : ''}<span class="ap-src">${a.booked_via === 'bot' ? '🤖 واتساب' : '✍️ يدوي'}</span></div>`}</div>
+          ${thin ? '' : `<div class="ap-l2"><span class="ap-time">🕒 ${esc(t12(a.starts_at))} – ${esc(t12(a.ends_at))}</span><span class="ap-svc">${esc(s ? s.name : '')}</span><span class="ap-pr">${priceOf(a)}</span>${a.offer_id ? '<span class="ap-offer">🔥 عرض</span>' : ''}<span class="ap-src">${srcOf(a)}</span></div>`}</div>
         <span class="pill st-${a.status}">${APPT[a.status].replace(/ [✓✅]/, '')}</span>
         ${act ? `<span class="tl-act"><button class="r-btn ok" data-done="${a.id}" title="حضرت" aria-label="حضرت">✓</button><button class="r-btn no" data-noshow="${a.id}" title="ما حضرت" aria-label="ما حضرت">✕</button></span>` : ''}</div>`;
     }
@@ -442,8 +444,14 @@
     let picked = time || (appt ? appt.starts_at : null);
     modal(`<h2>${appt ? 'تغيير وقت الموعد' : 'موعد جديد'}</h2>
       ${contact ? `<p class="muted">${esc(nameOf(contact))} · <span class="ltr">${esc(phoneShow(contact.phone))}</span></p>` : `
-        <div class="grid2"><div><label class="f">الجوال</label><input class="in ltr" id="ad-phone" inputmode="tel" placeholder="05xxxxxxxx" style="width:100%"></div>
-        <div><label class="f">الاسم</label><input class="in" id="ad-name"></div></div><div id="ad-found" class="muted"></div>`}
+        <label class="f">المريضة</label>
+        <div id="ad-pick"><div class="pt-search"><span>🔍</span><input class="in" id="ad-q" placeholder="اكتبي اسم المريضة أو جزء من رقمها" autocomplete="off"></div>
+          <div id="ad-res" class="pt-res"></div>
+          <button class="linkbtn" id="ad-newbtn" type="button">＋ مريضة جديدة (غير موجودة في القائمة)</button></div>
+        <div id="ad-chosen" hidden></div>
+        <div id="ad-new" hidden><div class="grid2"><div><label class="f">الجوال</label><input class="in ltr" id="ad-phone" inputmode="tel" placeholder="05xxxxxxxx" style="width:100%"></div>
+          <div><label class="f">الاسم</label><input class="in" id="ad-name"></div></div><div id="ad-found" class="muted"></div></div>`}
+      ${!appt ? `<label class="f">طريقة الحجز</label><div class="chips" id="ad-ch">${Object.entries(CHANNELS).map(([k, l]) => `<button class="chip ${k === 'call' ? 'on' : ''}" data-ch="${k}">${l}</button>`).join('')}</div>` : ''}
       <label class="f">الخدمة</label>
       <div class="chips" id="ad-svc">${services.map((s) => `<button class="chip" data-s="${s.id}">${esc(s.name)}</button>`).join('')}</div>
       <label class="f">اليوم</label>
@@ -453,7 +461,31 @@
       ${!appt ? '<label class="row" style="margin-top:12px;font-size:14px"><input type="checkbox" id="ad-wa" checked> إرسال تأكيد الحجز على الواتساب</label>' : ''}
       <div class="acts"><button class="btn pri" id="ad-ok">${appt ? 'حفظ' : 'حجز'}</button><button class="btn" data-close>إلغاء</button></div>`,
     (m, close) => {
-      let sid = appt ? appt.service_id : null; let found = contact;
+      let sid = appt ? appt.service_id : null; let found = contact; let channel = 'call';
+      $$('#ad-ch .chip', m).forEach((b) => (b.onclick = () => { channel = b.dataset.ch; $$('#ad-ch .chip', m).forEach((x) => x.classList.toggle('on', x === b)); }));
+      const q = $('#ad-q', m);
+      const choose = (c) => {
+        found = c;
+        $('#ad-pick', m).hidden = true; $('#ad-new', m).hidden = true;
+        const box = $('#ad-chosen', m); box.hidden = false;
+        box.innerHTML = `<div class="pt-chosen"><span class="av">${esc(initials(c))}</span><span class="grow"><b>${esc(nameOf(c))}</b><br><span class="muted ltr">${esc(phoneShow(c.phone))}</span>${Number(c.strikes) ? ` <span class="strike">⚠️${c.strikes}</span>` : ''}</span><button class="btn sm" id="ad-change" type="button">تغيير</button></div>`;
+        $('#ad-change', m).onclick = () => { found = null; box.hidden = true; $('#ad-pick', m).hidden = false; q.value = ''; $('#ad-res', m).innerHTML = ''; q.focus(); };
+      };
+      if (q) {
+        let tq;
+        const search = async () => {
+          const v = q.value.trim(); const res = $('#ad-res', m);
+          if (v.length < 2) { res.innerHTML = ''; return; }
+          const digits = normPhone(v);
+          const list = await api.rows('contacts', { order: ['last_message_at', false], limit: 8, search: { cols: ['name', 'wa_name', 'phone'], q: digits.length >= 4 ? digits.replace(/^966/, '') : v } });
+          res.innerHTML = list.length ? list.map((c) => `<button class="pt-row" type="button" data-cid="${c.id}"><span class="av">${esc(initials(c))}</span><span class="grow"><b>${esc(nameOf(c))}</b> <span class="muted ltr">${esc(phoneShow(c.phone))}</span></span><span class="pt-go">اختيار</span></button>`).join('')
+            : `<div class="muted pt-none">ما لقينا "${esc(v)}". اضغطي "مريضة جديدة" تحت.</div>`;
+          $$('[data-cid]', res).forEach((b) => (b.onclick = () => choose(list.find((c) => c.id === b.dataset.cid))));
+        };
+        q.oninput = () => { clearTimeout(tq); tq = setTimeout(search, 200); };
+        $('#ad-newbtn', m).onclick = () => { $('#ad-pick', m).hidden = true; $('#ad-new', m).hidden = false; const v = q.value.trim(); if (/\d{4,}/.test(v)) $('#ad-phone', m).value = v; else $('#ad-name', m).value = v; $('#ad-phone', m).focus(); };
+        setTimeout(() => q.focus(), 50);
+      }
       const pickSvc = (id) => { sid = id; $$('#ad-svc .chip', m).forEach((x) => x.classList.toggle('on', x.dataset.s === id)); loadTimes(); };
       async function loadTimes() {
         const d = $('#ad-day', m).value; $('#ad-dayname', m).textContent = d ? dayName(d) : '';
@@ -481,13 +513,14 @@
         if (!picked) return toast('اختاري الوقت', true);
         let c = found;
         if (!c) {
+          if ($('#ad-new', m).hidden) return toast('اختاري المريضة من البحث', true);
           const p = normPhone(ph.value);
           if (!/^[0-9]{8,15}$/.test(p)) return toast('رقم الجوال غير صحيح', true);
           c = (await api.rows('contacts', { eq: { phone: p } }))[0] || await api.insert('contacts', { phone: p, name: $('#ad-name', m).value.trim() || null, source: 'walkin' });
         }
         const starts = new Date(picked).toISOString(), ends = new Date(new Date(picked).getTime() + s.duration_min * 60000).toISOString();
         if (appt) await api.update('appointments', appt.id, { service_id: s.id, starts_at: starts, ends_at: ends, price: appt.price ?? s.price });
-        else await api.insert('appointments', { contact_id: c.id, service_id: s.id, starts_at: starts, ends_at: ends, price: s.price_mode === 'after' ? null : s.price, booked_via: 'manual', created_by: S.me.id });
+        else await api.insert('appointments', { contact_id: c.id, service_id: s.id, starts_at: starts, ends_at: ends, price: s.price_mode === 'after' ? null : s.price, booked_via: 'manual', channel, created_by: S.me.id });
         close();
         toast(appt ? 'تم تغيير الوقت' : 'تم الحجز ✅');
         const notify = appt || ($('#ad-wa', m) && $('#ad-wa', m).checked);
@@ -498,6 +531,96 @@
         S.day = ymdOf(starts);
         if (route().page === 'today') render(); else location.hash = 'today';
       });
+    });
+  }
+
+  // ================================================================== PHONE BOOK IMPORT
+  // Reads the clinic phone's contacts (Android app: asks permission; Chrome on Android: contact picker;
+  // anywhere: a .vcf file exported from the Contacts app) and adds them as patients.
+  const contactsPlugin = () => { try { return window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() && window.Capacitor.registerPlugin ? window.Capacitor.registerPlugin('Contacts') : null; } catch (_) { return null; } };
+  function parseVcf(text) {
+    const out = [];
+    const lines = String(text).replace(/\r\n[ \t]/g, '').replace(/\n[ \t]/g, '').split(/\r?\n/);
+    let cur = null;
+    const dec = (v, line) => {
+      if (/ENCODING=QUOTED-PRINTABLE/i.test(line)) {
+        try { const bytes = v.replace(/=\r?$/, '').match(/=[0-9A-F]{2}|[^=]/gi).map((x) => (x[0] === '=' && x.length === 3 ? parseInt(x.slice(1), 16) : x.charCodeAt(0))); return new TextDecoder().decode(new Uint8Array(bytes)); } catch (_) { return v; }
+      }
+      return v.replace(/\\([,;\\])/g, '$1');
+    };
+    for (const line of lines) {
+      if (/^BEGIN:VCARD/i.test(line)) cur = { name: '', n: '', phones: [] };
+      else if (/^END:VCARD/i.test(line)) { if (cur) out.push({ name: cur.name || cur.n, phones: cur.phones }); cur = null; }
+      else if (cur) {
+        const i = line.indexOf(':'); if (i < 0) continue;
+        const key = line.slice(0, i), val = line.slice(i + 1);
+        if (/^FN([;:]|$)/i.test(key)) cur.name = dec(val, key).trim();
+        else if (/^N([;:]|$)/i.test(key)) cur.n = dec(val, key).split(';').filter(Boolean).reverse().join(' ').trim();
+        else if (/^(item\d+\.)?TEL/i.test(key)) cur.phones.push(val.trim());
+      }
+    }
+    return out;
+  }
+  // [{name, phones[]}] -> unique [{name, phone}] of valid numbers (Saudi numbers normalised to 9665…)
+  function cleanContacts(list) {
+    const seen = new Map();
+    for (const c of list) {
+      const name = String(c.name || '').trim();
+      for (const raw of c.phones || []) {
+        const p = normPhone(raw);
+        if (!/^[0-9]{8,15}$/.test(p) || seen.has(p)) continue;
+        seen.set(p, { phone: p, name });
+      }
+    }
+    return [...seen.values()];
+  }
+  async function readDeviceContacts() {
+    const plug = contactsPlugin();
+    if (plug) {
+      const perm = await plug.requestPermissions();
+      if (perm.contacts !== 'granted') throw new Error('لازم تسمحين للتطبيق بالوصول لجهات الاتصال (من إعدادات الجوال > التطبيقات > مواعيد العيادة > الأذونات).');
+      const r = await plug.getContacts({ projection: { name: true, phones: true } });
+      return (r.contacts || []).map((c) => ({ name: (c.name && (c.name.display || [c.name.given, c.name.family].filter(Boolean).join(' '))) || '', phones: (c.phones || []).map((x) => x.number) }));
+    }
+    if (navigator.contacts && navigator.contacts.select) {
+      const r = await navigator.contacts.select(['name', 'tel'], { multiple: true });
+      return r.map((c) => ({ name: (c.name || [])[0] || '', phones: c.tel || [] }));
+    }
+    return null;
+  }
+  function importPhonebook(after) {
+    const native = !!contactsPlugin() || !!(navigator.contacts && navigator.contacts.select);
+    modal(`<h2>📇 استيراد المريضات من الجوال</h2>
+      <p class="muted">نضيف أسماء وأرقام جهات الاتصال كمريضات، وبعدها الحجز يكون بالبحث عن الاسم فقط. المريضات المسجلات ما يتغير اسمهن.</p>
+      <div class="imp-opts">
+        ${native ? `<button class="imp-opt" id="im-dev"><span class="io-ic">📱</span><b>من جهات اتصال هذا الجوال</b><small>${contactsPlugin() ? 'يطلب الإذن مرة وحدة ويقرأ كل الأسماء' : 'اختاري الأسماء من القائمة'}</small></button>` : ''}
+        <label class="imp-opt"><span class="io-ic">📄</span><b>من ملف جهات الاتصال (vcf)</b><small>من تطبيق الأسماء: الإعدادات > تصدير > ملف vcf</small><input type="file" id="im-file" accept=".vcf,text/vcard,text/x-vcard" hidden></label>
+      </div>
+      <div id="im-prev"></div>
+      <div class="acts"><button class="btn" data-close>إغلاق</button></div>`, (m, close) => {
+      let items = [];
+      const preview = (raw) => {
+        items = cleanContacts(raw);
+        const named = items.filter((x) => x.name).length;
+        $('#im-prev', m).innerHTML = items.length ? `<div class="imp-sum"><div><b>${items.length}</b><small>رقم</small></div><div><b>${named}</b><small>بالاسم</small></div></div>
+          <div class="imp-list">${items.slice(0, 60).map((x) => `<div><span>${esc(x.name || 'بدون اسم')}</span><span class="ltr muted">${esc(phoneShow(x.phone))}</span></div>`).join('')}${items.length > 60 ? `<div class="muted">… و ${items.length - 60} غيرهم</div>` : ''}</div>
+          <button class="btn pri big" id="im-go" style="width:100%">إضافة ${items.length} للمريضات</button>` : '<div class="empty">ما لقينا أرقام صالحة</div>';
+        const go = $('#im-go', m);
+        if (go) go.onclick = () => guard(async () => {
+          go.disabled = true; let tot = { added: 0, updated: 0, skipped: 0 };
+          for (let i = 0; i < items.length; i += 400) {
+            go.textContent = `جارٍ الإضافة… ${Math.min(i + 400, items.length)} / ${items.length}`;
+            const r = await api.rpc('import_contacts', { items: items.slice(i, i + 400) });
+            for (const k in tot) tot[k] += Number((r || {})[k] || 0);
+          }
+          close();
+          toast(`تمت إضافة ${tot.added} مريضة${tot.updated ? ` وتحديث ${tot.updated} اسم` : ''} ✅`);
+          if (after) after();
+        });
+      };
+      const dev = $('#im-dev', m);
+      if (dev) dev.onclick = () => guard(async () => { const r = await readDeviceContacts(); if (r) preview(r); });
+      $('#im-file', m).onchange = (e) => { const f = e.target.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => preview(parseVcf(rd.result)); rd.readAsText(f); };
     });
   }
 
@@ -669,8 +792,9 @@
   // ================================================================== PATIENTS
   async function pagePatients(el) {
     if (!$('#pt-list', el)) {
-      el.innerHTML = `<div class="page-h"><h1>المريضات</h1></div><input class="in" id="pt-q" placeholder="بحث بالاسم أو الجوال" style="margin-bottom:12px"><div id="pt-list"></div>`;
+      el.innerHTML = `<div class="page-h"><h1>المريضات</h1><span class="sp"></span><button class="btn pri" id="pt-import">📇 استيراد الأسماء من الجوال</button></div><input class="in" id="pt-q" placeholder="بحث بالاسم أو الجوال" style="margin-bottom:12px"><div id="pt-list"></div>`;
       let t; $('#pt-q', el).oninput = () => { clearTimeout(t); t = setTimeout(() => pagePatients(el), 250); };
+      $('#pt-import', el).onclick = () => importPhonebook(() => pagePatients(el));
     }
     const q = $('#pt-q', el).value;
     const list = await api.rows('contacts', { order: ['created_at', false], limit: 500, search: { cols: ['name', 'wa_name', 'phone'], q: normPhone(q).length >= 4 ? normPhone(q).replace(/^966/, '') : q } });
