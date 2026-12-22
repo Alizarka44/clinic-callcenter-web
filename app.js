@@ -209,16 +209,17 @@
     el.innerHTML = `
       <div class="day-strip">${strip.map((d) => `<button data-day="${d}" class="${d === day ? 'on' : ''}"><b>${dayName(d)}</b><span>${esc(fShort.format(new Date(at(d, '12:00'))))}</span></button>`).join('')}
         <input type="date" class="in" id="td-date" value="${day}" aria-label="اختيار يوم"></div>
-      <div class="today-h">
-        <div><h1>${week ? `أسبوع ${esc(fShort.format(new Date(at(day, '12:00'))))} – ${esc(fShort.format(new Date(at(addDays(day, 6), '12:00'))))}` : esc(fDate.format(new Date(at(day, '12:00'))))}</h1>
-          <div class="muted">${week ? `${list.filter((a) => a.status !== 'cancelled').length} موعد هذا الأسبوع` : closed ? '🚪 العيادة مغلقة في هذا اليوم' : `${liveA.length} موعد${viaBot ? ` · ${viaBot} حجزن من الواتساب تلقائياً` : ''}${income ? ` · ${money(income)}` : ''}`}${waitN ? ` · 🔔 ${waitN} بانتظار وقت أقرب` : ''}</div></div>
+      ${view === 'list' ? `<div class="today-h">
+        <div><h1>${esc(fDate.format(new Date(at(day, '12:00'))))}</h1>
+          <div class="muted">${closed ? '🚪 العيادة مغلقة في هذا اليوم' : `${liveA.length} موعد${viaBot ? ` · ${viaBot} حجزن من الواتساب تلقائياً` : ''}${income ? ` · ${money(income)}` : ''}`}${waitN ? ` · 🔔 ${waitN} بانتظار وقت أقرب` : ''}</div></div>
         <button class="btn pri big" id="td-add">＋ موعد</button>
-      </div>
-      <div class="tabs view-tabs" id="td-view">${[['board', '🟩 لوحة اليوم'], ['week', '🗓️ الأسبوع'], ['list', '☰ قائمة']].map(([k, l]) => `<button data-v="${k}" class="${view === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      </div>` : heroCard(day, week, list, dayList, blocks, { income, viaBot, waitN, closed })}
+      <div class="tabs view-tabs" id="td-view">${[['board', '◧ لوحة اليوم'], ['week', '▦ الأسبوع'], ['list', '☰ قائمة']].map(([k, l]) => `<button data-v="${k}" class="${view === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div id="td-body"></div>
       ${!week && view === 'list' && !closed && free.length ? `<div class="card free"><b>أوقات فاضية (${free.length})</b><div class="chips">${free.slice(0, 36).map((t) => `<button class="chip" data-free="${t.toISOString()}">${esc(t12(t))}</button>`).join('')}</div>
         <div class="muted">المريضات يشوفن هذي الأوقات في الواتساب ويحجزن لحالهن. اضغطي على وقت لحجزه يدوياً.</div></div>` : ''}
-      ${!week ? `<div class="legend"><span class="lg st-booked">محجوز</span><span class="lg st-confirmed">أكّدت</span><span class="lg st-done">حضرت</span><span class="lg st-no_show">ما حضرت</span><span class="lg gap">فاضي</span><span class="lg blk">مغلق</span></div>` : ''}`;
+      ${view === 'board' ? `<div class="legend">${S.services.filter((x) => x.active !== false && x.name).map((x) => `<span class="lg-s" style="--c:${svcColor(x.id)}">${esc(x.name)}</span>`).join('')}
+        <span class="lg-sep"></span><span class="pill st-booked">محجوز</span><span class="pill st-confirmed">مؤكد</span><span class="pill st-done">حضرت</span><span class="pill st-no_show">ما حضرت</span><span class="lg-gap">فراغ قابل للحجز</span></div>` : ''}`;
     const body = $('#td-body', el);
     if (view === 'list') body.innerHTML = listView(dayList, closed);
     else if (view === 'week') body.innerHTML = weekBoard(day, list, blocks);
@@ -267,40 +268,103 @@
     if (lo >= hi) { lo = 16 * 60; hi = 22 * 60; }
     return { shifts, lo: Math.floor(lo / 60) * 60, hi: Math.ceil(hi / 60) * 60 };
   }
-  function dayBoard(day, appts, blocks) {
-    const PX = 2.2; // pixels per minute
+  // one colour per service, stable by the service order
+  const PALETTE = ['#0d9488', '#8b5cf6', '#ec4899', '#f59e0b', '#3b82f6', '#10b981', '#0ea5e9', '#6366f1', '#06b6d4', '#d946ef', '#84cc16', '#f97316'];
+  const svcColor = (id) => { const i = S.services.findIndex((x) => x.id === id); return i < 0 ? '#64748b' : PALETTE[i % PALETTE.length]; };
+  const initial = (n) => (String(n || '؟').trim().replace(/^(أم|ام|ابو|أبو)\s+/, '')[0] || '؟');
+  const hmStr = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  const durTxt = (m) => (m >= 60 ? `${Math.floor(m / 60)} س${m % 60 ? ` ${m % 60} د` : ''}` : `${m} د`);
+  // numbers of one day: opening minutes, booked minutes, gaps (all + bookable from now)
+  function dayStats(day, appts, blocks) {
     const live = appts.filter((a) => a.status !== 'cancelled');
     const { shifts, lo, hi } = dayRange(day, live);
     const step = Number(S.settings.slot_step) || 30;
     const dFrom = new Date(dayStart(day)).getTime(), dTo = new Date(dayStart(addDays(day, 1))).getTime();
-    const clip = (iso, edge) => { const t = new Date(iso).getTime(); return t <= dFrom ? 0 : t >= dTo ? 24 * 60 : minsOf(iso); };
-    const blk = blocks.map((b) => [clip(b.starts_at), clip(b.ends_at, true)]);
-    const busy = [...live.filter((a) => a.status !== 'no_show').map((a) => [minsOf(a.starts_at), minsOf(a.ends_at)]), ...blk].sort((a, b) => a[0] - b[0]);
-    // free gaps inside opening hours, not in the past
+    const clip = (iso) => { const t = new Date(iso).getTime(); return t <= dFrom ? 0 : t >= dTo ? 24 * 60 : minsOf(iso); };
+    const blk = blocks.filter((b) => new Date(b.starts_at).getTime() < dTo && new Date(b.ends_at).getTime() > dFrom).map((b) => [clip(b.starts_at), clip(b.ends_at)]);
+    const appBusy = live.filter((a) => a.status !== 'no_show').map((a) => [minsOf(a.starts_at), minsOf(a.ends_at) || 24 * 60]);
+    const busy = [...appBusy, ...blk].sort((x, y) => x[0] - y[0]);
     const nowMin = day === today() ? minsOf(new Date().toISOString()) : day < today() ? 24 * 60 : 0;
-    const gaps = [];
-    for (const [o, c] of shifts) {
-      let t = Math.max(o, nowMin);
-      for (const [bs, be] of busy) { if (be <= t || bs >= c) continue; if (bs - t >= step) gaps.push([t, bs]); t = Math.max(t, be); }
-      if (c - t >= step) gaps.push([t, c]);
+    const gapsFrom = (from) => { const g = []; for (const [o, c] of shifts) { let t = Math.max(o, from); for (const [bs, be] of busy) { if (be <= t || bs >= c) continue; if (bs - t >= step) g.push([t, bs]); t = Math.max(t, be); } if (c - t >= step) g.push([t, c]); } return g; };
+    const inOpen = (x0, x1) => shifts.reduce((t, [o, c]) => t + Math.max(0, Math.min(x1, c) - Math.max(x0, o)), 0);
+    const blockedMin = blk.reduce((t, [x0, x1]) => t + inOpen(x0, x1), 0);
+    const openMin = Math.max(0, shifts.reduce((t, [o, c]) => t + c - o, 0) - blockedMin);
+    const bookedMin = appBusy.reduce((t, [x0, x1]) => t + inOpen(x0, x1), 0);
+    const freeMin = Math.max(0, openMin - bookedMin);
+    const fill = openMin ? Math.min(100, Math.round((bookedMin / openMin) * 100)) : 0;
+    return { live, shifts, lo, hi, blk, nowMin, gaps: gapsFrom(nowMin), openMin, bookedMin, freeMin, fill, closed: !openMin };
+  }
+  function ribbon(day, st, appts) {
+    const span = st.hi - st.lo || 1, pct = (m) => ((m - st.lo) / span) * 100;
+    let r = '';
+    let t = st.lo;
+    for (const [o, c] of st.shifts) { if (o > t) r += `<i class="rb-off" style="inset-inline-start:${pct(t)}%;width:${pct(o) - pct(t)}%"></i>`; t = Math.max(t, c); }
+    if (st.hi > t) r += `<i class="rb-off" style="inset-inline-start:${pct(t)}%;width:${pct(st.hi) - pct(t)}%"></i>`;
+    for (const [x0, x1] of st.blk) r += `<i class="rb-off" style="inset-inline-start:${pct(Math.max(x0, st.lo))}%;width:${pct(Math.min(x1, st.hi)) - pct(Math.max(x0, st.lo))}%"></i>`;
+    for (const a of st.live) { const x0 = minsOf(a.starts_at), x1 = minsOf(a.ends_at) || 24 * 60; r += `<i class="rb-a ${a.status === 'no_show' ? 'ns' : ''}" style="--c:${svcColor(a.service_id)};inset-inline-start:${pct(x0)}%;width:${Math.max(pct(x1) - pct(x0), 0.6)}%" title="${esc(t12(a.starts_at) + ' ' + nameOf(a.contacts))}"></i>`; }
+    if (day === today() && st.nowMin > st.lo && st.nowMin < st.hi) r += `<i class="rb-now" style="inset-inline-start:${pct(st.nowMin)}%"></i>`;
+    const ticks = []; for (let m = st.lo; m <= st.hi; m += 60) ticks.push(`<span style="inset-inline-start:${pct(m)}%">${esc(minLabel(m).replace(/:00/, ''))}</span>`);
+    return `<div class="ribbon"><div class="rb-bar">${r}</div><div class="rb-ticks">${ticks.join('')}</div></div>`;
+  }
+  function heroCard(day, week, list, dayList, blocks, x) {
+    const ring = (p, lbl) => `<div class="ring" style="--p:${p}"><div><b>${p}%</b><small>${lbl}</small></div></div>`;
+    const kpi = (ic, v, l, cls = '') => `<div class="kpi2 ${cls}"><span class="k-ic">${ic}</span><b>${v}</b><small>${l}</small></div>`;
+    if (week) {
+      const days = Array.from({ length: 7 }, (_, i) => addDays(day, i));
+      const stats = days.map((d) => dayStats(d, list.filter((a) => ymdOf(a.starts_at) === d), blocks));
+      const open = stats.reduce((t, s) => t + s.openMin, 0), booked = stats.reduce((t, s) => t + s.bookedMin, 0);
+      const live = list.filter((a) => a.status !== 'cancelled' && a.status !== 'no_show');
+      const inc = live.reduce((t, a) => t + Number(a.price || 0), 0);
+      const light = stats.filter((s) => !s.closed && s.fill < 35).length;
+      return `<div class="hero"><div class="hero-top"><div class="hero-t"><span class="hero-k">نظرة الأسبوع</span>
+          <h1>${esc(fShort.format(new Date(at(day, '12:00'))))} – ${esc(fShort.format(new Date(at(addDays(day, 6), '12:00'))))}</h1>
+          <div class="hero-sub">${live.length} موعد${x.waitN ? ` · 🔔 ${x.waitN} بانتظار وقت أقرب` : ''}</div></div>
+          ${ring(open ? Math.round((booked / open) * 100) : 0, 'امتلاء الأسبوع')}
+          <button class="btn hero-add" id="td-add">＋ موعد</button></div>
+        <div class="kpis2">${kpi('📅', live.length, 'موعد')}${kpi('💰', money(inc), 'الدخل المتوقع')}${kpi('⏳', durTxt(Math.max(0, open - booked)), 'وقت فاضي')}${kpi('🌙', light, 'أيام خفيفة', light ? 'warn' : '')}</div></div>`;
     }
-    const y = (m) => (m - lo) * PX;
-    let html = `<div class="tl" style="height:${(hi - lo) * PX}px">`;
-    for (let m = lo; m <= hi; m += 60) html += `<div class="tl-h" style="top:${y(m)}px"><span>${esc(minLabel(m))}</span></div>`;
-    // closed parts of the day
+    const st = dayStats(day, dayList, blocks);
+    const done = dayList.filter((a) => a.status === 'done').length;
+    const left = dayList.filter((a) => ['booked', 'confirmed', 'arrived'].includes(a.status)).length;
+    const unconf = dayList.filter((a) => a.status === 'booked').length;
+    return `<div class="hero"><div class="hero-top"><div class="hero-t"><span class="hero-k">${day === today() ? 'اليوم' : dayName(day)}</span>
+        <h1>${esc(fDate.format(new Date(at(day, '12:00'))))}</h1>
+        <div class="hero-sub">${x.closed ? '🚪 العيادة مغلقة في هذا اليوم' : `${st.live.length} موعد${x.viaBot ? ` · ${x.viaBot} حجزن من الواتساب تلقائياً 🤖` : ''}`}${x.waitN ? ` · 🔔 ${x.waitN} بانتظار وقت أقرب` : ''}</div></div>
+        ${ring(st.fill, 'امتلاء')}
+        <button class="btn hero-add" id="td-add">＋ موعد</button></div>
+      <div class="kpis2">${kpi('📅', st.live.length, 'موعد')}${kpi('✅', done, 'حضرت')}${kpi('⏱️', left, 'باقي')}${kpi('💰', money(x.income), 'الدخل المتوقع')}${kpi('🟢', durTxt(st.freeMin), 'وقت فاضي', st.freeMin >= 60 ? 'warn' : '')}${kpi('❔', unconf, 'لم تؤكد', unconf ? 'warn' : '')}</div>
+      ${st.closed && !st.live.length ? '' : ribbon(day, st, dayList)}</div>`;
+  }
+  function dayBoard(day, appts, blocks) {
+    const PX = 3; // pixels per minute
+    const st = dayStats(day, appts, blocks);
+    const { shifts, lo, hi, blk, gaps } = st;
+    const y = (m) => (m - lo) * PX + 14;
+    let html = `<div class="tl" style="height:${(hi - lo) * PX + 28}px">`;
+    for (let m = lo; m <= hi; m += 30) html += m % 60 ? `<div class="tl-hh" style="top:${y(m)}px"></div>` : `<div class="tl-h" style="top:${y(m)}px"><span>${esc(minLabel(m))}</span></div>`;
+    if (day === today() && st.nowMin > lo) html += `<div class="tl-past" style="top:0;height:${y(Math.min(st.nowMin, hi))}px"></div>`;
     let t = lo;
-    for (const [o, c] of shifts) { if (o > t) html += `<div class="tl-off" style="top:${y(t)}px;height:${(o - t) * PX}px"></div>`; t = Math.max(t, c); }
-    if (hi > t) html += `<div class="tl-off" style="top:${y(t)}px;height:${(hi - t) * PX}px"></div>`;
-    for (const [bs, be] of blk) html += `<div class="tl-blk" style="top:${y(Math.max(bs, lo))}px;height:${(Math.min(be, hi) - Math.max(bs, lo)) * PX}px">🌿 مغلق</div>`;
-    for (const [gs, ge] of gaps) html += `<button class="tl-gap" data-free="${at(day, `${String(Math.floor(gs / 60)).padStart(2, '0')}:${String(gs % 60).padStart(2, '0')}`)}" style="top:${y(gs)}px;height:${Math.max((ge - gs) * PX - 2, 14)}px">＋ فاضي ${esc(minLabel(gs))} – ${esc(minLabel(ge))} <small>(${ge - gs} د)</small></button>`;
-    for (const a of appts.filter((x) => x.status !== 'cancelled')) {
-      const s = svc(a.service_id); const sm = minsOf(a.starts_at), em = minsOf(a.ends_at) || 24 * 60; const hgt = Math.max((em - sm) * PX - 2, 18);
-      html += `<div class="tl-a st-${a.status} ${hgt < 34 ? 'thin' : ''}" data-more-a="${a.id}" style="top:${y(sm)}px;height:${hgt}px" role="button" tabindex="0">
-        <b>${esc(t12(a.starts_at))}</b> ${esc(nameOf(a.contacts))}${badges(a)} <span class="muted">· ${esc(s ? s.name : '')} · ${a.booked_via === 'bot' ? '🤖' : '✍️'}</span>
-        ${['booked', 'confirmed', 'arrived'].includes(a.status) && hgt >= 34 ? `<span class="tl-act"><button class="btn sm ok" data-done="${a.id}">✅</button><button class="btn sm" data-noshow="${a.id}">✖</button></span>` : ''}</div>`;
+    for (const [o, c] of shifts) { if (o > t) html += `<div class="tl-off" style="top:${y(t)}px;height:${(o - t) * PX}px"><span>خارج الدوام</span></div>`; t = Math.max(t, c); }
+    if (hi > t) html += `<div class="tl-off" style="top:${y(t)}px;height:${(hi - t) * PX}px"><span>خارج الدوام</span></div>`;
+    for (const [bs, be] of blk) { const a0 = Math.max(bs, lo), a1 = Math.min(be, hi); if (a1 > a0) html += `<div class="tl-blk" style="top:${y(a0)}px;height:${(a1 - a0) * PX}px">🌿 مغلق</div>`; }
+    for (const [gs, ge] of gaps) {
+      const hgt = Math.max((ge - gs) * PX - 4, 22);
+      html += `<button class="tl-gap ${hgt < 40 ? 'thin' : ''}" data-free="${at(day, hmStr(gs))}" style="top:${y(gs) + 2}px;height:${hgt}px"><span class="g-plus">＋</span><span class="g-txt">فراغ ${esc(minLabel(gs))} – ${esc(minLabel(ge))}</span><span class="g-dur">${durTxt(ge - gs)}</span></button>`;
     }
+    for (const a of st.live) {
+      const s = svc(a.service_id); const sm = minsOf(a.starts_at), em = minsOf(a.ends_at) || 24 * 60; const hgt = Math.max((em - sm) * PX - 3, 24);
+      const thin = hgt < 58; const act = ['booked', 'confirmed', 'arrived'].includes(a.status);
+      const name = nameOf(a.contacts);
+      html += `<div class="tl-a ap st-${a.status} ${thin ? 'thin' : ''}" data-more-a="${a.id}" style="--c:${svcColor(a.service_id)};top:${y(sm) + 1}px;height:${hgt}px" role="button" tabindex="0">
+        <span class="ap-av">${esc(initial(name))}</span>
+        <div class="ap-main"><div class="ap-l1"><b class="ap-name">${esc(name)}</b>${badges(a)}${thin ? `<span class="ap-time">${esc(t12(a.starts_at))}</span><span class="ap-svc">${esc(s ? s.name : '')}</span>` : ''}</div>
+          ${thin ? '' : `<div class="ap-l2"><span class="ap-time">🕒 ${esc(t12(a.starts_at))} – ${esc(t12(a.ends_at))}</span><span class="ap-svc">${esc(s ? s.name : '')}</span><span class="ap-pr">${priceOf(a)}</span>${a.offer_id ? '<span class="ap-offer">🔥 عرض</span>' : ''}<span class="ap-src">${a.booked_via === 'bot' ? '🤖 واتساب' : '✍️ يدوي'}</span></div>`}</div>
+        <span class="pill st-${a.status}">${APPT[a.status].replace(/ [✓✅]/, '')}</span>
+        ${act ? `<span class="tl-act"><button class="r-btn ok" data-done="${a.id}" title="حضرت" aria-label="حضرت">✓</button><button class="r-btn no" data-noshow="${a.id}" title="ما حضرت" aria-label="ما حضرت">✕</button></span>` : ''}</div>`;
+    }
+    if (day === today() && st.nowMin > lo && st.nowMin < hi) html += `<div class="tl-now" style="top:${y(st.nowMin)}px"><span>الآن ${esc(minLabel(st.nowMin))}</span></div>`;
     const cancelled = appts.filter((x) => x.status === 'cancelled');
-    return html + '</div>' + (cancelled.length ? `<div class="muted" style="margin-top:8px">ملغية اليوم: ${cancelled.map((a) => `${esc(t12(a.starts_at))} ${esc(nameOf(a.contacts))}${a.cancelled_by === 'auto' ? ' (لم تؤكد)' : ''}`).join('، ')}</div>` : '');
+    return html + '</div>' + (cancelled.length ? `<div class="cxl"><b>ملغية:</b> ${cancelled.map((a) => `<span class="cxl-i">${esc(t12(a.starts_at))} ${esc(nameOf(a.contacts))}${a.cancelled_by === 'auto' ? ' · لم تؤكد' : a.cancelled_by === 'patient' ? ' · ألغتها المريضة' : ''}</span>`).join('')}</div>` : '');
   }
   function weekBoard(day, appts, blocks) {
     const PX = 0.9;
@@ -309,19 +373,22 @@
     days.forEach((d) => { const r = dayRange(d, appts.filter((a) => ymdOf(a.starts_at) === d)); lo = Math.min(lo, r.lo); hi = Math.max(hi, r.hi); });
     const y = (m) => (m - lo) * PX;
     const cols = days.map((d) => {
-      const dl = appts.filter((a) => ymdOf(a.starts_at) === d && a.status !== 'cancelled');
-      const { shifts } = dayRange(d, dl);
-      const off = !shifts.length || blocks.some((b) => b.starts_at <= dayStart(d) && b.ends_at >= dayStart(addDays(d, 1)));
+      const st = dayStats(d, appts.filter((a) => ymdOf(a.starts_at) === d), blocks);
+      const off = st.closed;
       let inner = '';
       let t = lo;
-      for (const [o, c] of shifts) { if (o > t) inner += `<div class="tl-off" style="top:${y(t)}px;height:${(o - t) * PX}px"></div>`; t = Math.max(t, c); }
+      for (const [o, c] of st.shifts) { if (o > t) inner += `<div class="tl-off" style="top:${y(t)}px;height:${(o - t) * PX}px"></div>`; t = Math.max(t, c); }
       if (hi > t) inner += `<div class="tl-off" style="top:${y(t)}px;height:${(hi - t) * PX}px"></div>`;
-      for (const a of dl) { const sm = minsOf(a.starts_at), em = minsOf(a.ends_at) || 24 * 60; inner += `<div class="wk-a st-${a.status}" data-more-a="${a.id}" title="${esc(t12(a.starts_at) + ' ' + nameOf(a.contacts))}" style="top:${y(sm)}px;height:${Math.max((em - sm) * PX - 1, 8)}px">${esc(nameOf(a.contacts).split(' ')[0])}</div>`; }
-      const n = dl.length;
-      return `<div class="wk-col ${off ? 'off' : ''} ${d === today() ? 'today' : ''}"><button class="wk-h" data-wday="${d}"><b>${dayName(d)}</b><span>${esc(fShort.format(new Date(at(d, '12:00'))))}</span><span class="wk-n ${n ? '' : 'zero'}">${off ? 'مغلق' : n + ' موعد'}</span></button>
+      for (const [bs, be] of st.blk) { const a0 = Math.max(bs, lo), a1 = Math.min(be, hi); if (a1 > a0) inner += `<div class="tl-off blk" style="top:${y(a0)}px;height:${(a1 - a0) * PX}px"></div>`; }
+      for (const a of st.live) { const sm = minsOf(a.starts_at), em = minsOf(a.ends_at) || 24 * 60; inner += `<div class="wk-a st-${a.status}" data-more-a="${a.id}" title="${esc(t12(a.starts_at) + ' ' + nameOf(a.contacts))}" style="--c:${svcColor(a.service_id)};top:${y(sm)}px;height:${Math.max((em - sm) * PX - 1, 9)}px">${esc(nameOf(a.contacts).split(' ')[0])}</div>`; }
+      const n = st.live.length;
+      const tag = off ? '<span class="wk-tag off">مغلق</span>' : st.fill < 35 ? '<span class="wk-tag light">خفيف</span>' : st.fill >= 80 ? '<span class="wk-tag full">ممتلئ</span>' : '';
+      return `<div class="wk-col ${off ? 'off' : ''} ${d === today() ? 'today' : ''}"><button class="wk-h" data-wday="${d}"><b>${d === today() ? 'اليوم' : dayName(d)}</b><span>${esc(fShort.format(new Date(at(d, '12:00'))))}</span>
+          <span class="wk-n ${n ? '' : 'zero'}">${off ? '—' : n}</span><span class="wk-sub">${off ? '' : 'موعد'}</span>
+          ${off ? '' : `<span class="wk-bar"><i style="width:${st.fill}%"></i></span><span class="wk-pct">${st.fill}% امتلاء</span>`}${tag}</button>
         <div class="wk-body" style="height:${(hi - lo) * PX}px">${inner}</div></div>`;
     }).join('');
-    return `<div class="wk">${cols}</div><p class="muted">اضغطي على يوم لفتح لوحته. الأيام الخفيفة تبان بسرعة، وتقدرين تقفلينها من الإعدادات (إجازة).</p>`;
+    return `<div class="wk">${cols}</div><p class="muted wk-tip">اضغطي على أي يوم لفتح لوحته. الأيام <b>الخفيفة</b> تقدرين تقفلينها من الإعدادات، والبوت يملأ الأيام اللي فيها مواعيد أولاً.</p>`;
   }
   async function setStatus(a, status) {
     await guard(async () => {
