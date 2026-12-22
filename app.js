@@ -130,6 +130,10 @@
   // ------------------------------------------------------------------ shell & routing
   const NAV = [['today', '📅', 'المواعيد'], ['inbox', '💬', 'الرسائل'], ['offers', '🔥', 'العروض'], ['patients', '👥', 'المريضات'], ['reports', '📊', 'التقارير'], ['links', '🔗', 'روابط الواتساب'], ['admin', '⚙️', 'الإعدادات']];
   const MOBILE = ['today', 'inbox', 'offers', 'more'];
+  // version shown to the doctor: "الإصدار 2.7 · تحديث 202612230005 (23 ديسمبر 12:05 ص)"
+  const BUILD = String(window.CLINIC_BUILD || '');
+  const buildDate = () => { const m = BUILD.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/); if (!m) return ''; const d = new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+03:00`); return `${fShort.format(d)} ${t12(d)}`; };
+  const verLine = () => `الإصدار ${esc(window.CLINIC_VERSION || '')} · تحديث <b class="ltr">${esc(BUILD)}</b>${buildDate() ? ` <span>(${esc(buildDate())})</span>` : ''}`;
   const isAdmin = () => !S.me || S.me.role === 'admin';
   const ROLES = { admin: 'مدير (كل الصلاحيات)', doctor: 'دكتورة', reception: 'استقبال' };
   let need = 0;
@@ -146,6 +150,7 @@
         <div class="grow"></div>
         ${api.mode === 'demo' ? '<button class="nav-btn sim-btn" data-sim><span class="ic">📱</span>جرّبي كمريضة</button>' : ''}
         <button class="nav-btn" data-logout><span class="ic">⎋</span>خروج</button>
+        <div class="ver">${verLine()}</div>
       </aside>
       <main class="main">
         ${api.mode === 'demo' ? `<div class="demo-bar">نسخة تجريبية ببيانات وهمية. <button class="btn sm acc" data-sim>📱 جرّبي الحجز كمريضة</button><button class="btn sm" data-reset>إعادة البيانات</button></div>` : ''}
@@ -164,7 +169,7 @@
     const more = $('[data-more]');
     if (more) more.onclick = () => modal(`<h2>المزيد</h2><div class="more-grid">
         ${NAV.slice(3).filter(([k]) => k !== 'admin' || isAdmin()).map(([k, ic, l]) => `<button class="btn" data-g="${k}">${ic} ${l}</button>`).join('')}
-        ${api.mode === 'demo' ? '<button class="btn acc" data-g="sim">📱 جرّبي كمريضة</button>' : ''}<button class="btn bad" data-lo>⎋ خروج</button></div>`,
+        ${api.mode === 'demo' ? '<button class="btn acc" data-g="sim">📱 جرّبي كمريضة</button>' : ''}<button class="btn bad" data-lo>⎋ خروج</button><div class="ver dark">${verLine()}</div></div>`,
       (m, close) => { $$('[data-g]', m).forEach((b) => (b.onclick = () => { close(); if (b.dataset.g === 'sim') simulator(); else location.hash = b.dataset.g; })); $('[data-lo]', m).onclick = () => { close(); logout(); }; });
     $$('[data-sim]').forEach((b) => (b.onclick = simulator));
     const rs = $('[data-reset]');
@@ -1119,7 +1124,8 @@
       <label class="f">كلمة المرور</label><input class="in ltr" id="lg-p" type="password" autocomplete="current-password" style="width:100%">
       <div class="acts"><button class="btn pri" id="lg-ok" style="width:100%">دخول</button></div>
       <p class="muted" style="margin-top:14px">أول مرة؟ <a href="#" id="lg-first">إنشاء الحساب</a></p>
-      ${window.Capacitor || sessionStorage.getItem('inApp') ? '' : '<a class="btn" style="width:100%;margin-top:6px" href="https://github.com/Alizarka44/clinic-callcenter-web/releases/latest/download/clinic-app.apk">📲 تنزيل التطبيق للأندرويد</a>'}</div></div>`;
+      ${window.Capacitor || sessionStorage.getItem('inApp') ? '' : '<a class="btn" style="width:100%;margin-top:6px" href="https://github.com/Alizarka44/clinic-callcenter-web/releases/latest/download/clinic-app.apk">📲 تنزيل التطبيق للأندرويد</a>'}
+      <div class="ver dark" style="margin-top:14px">${verLine()}</div></div></div>`;
     const go = () => guard(async () => { await api.signIn($('#lg-u').value, $('#lg-p').value); await boot(); });
     $('#lg-ok').onclick = go; $('#lg-p').onkeydown = (e) => e.key === 'Enter' && go();
     $('#lg-first').onclick = (e) => { e.preventDefault(); modal(`<h2>إنشاء حساب الدكتورة</h2><p class="muted">مرة واحدة فقط.</p>
@@ -1147,6 +1153,9 @@
     unsub = api.subscribe(() => { clearTimeout(t); t = setTimeout(onLive, 300); });
     clearInterval(poll); poll = setInterval(onLive, api.mode === 'live' ? 15000 : 60000);
     setTimeout(autoSyncPhonebook, 3000);
+    const seen = localStorage.getItem('seenBuild');
+    if (BUILD && seen && seen !== BUILD) setTimeout(() => toast(`✨ تم تحديث التطبيق تلقائياً · ${BUILD}`), 800);
+    if (BUILD) localStorage.setItem('seenBuild', BUILD);
   }
   async function onLive() {
     updateNeed();
