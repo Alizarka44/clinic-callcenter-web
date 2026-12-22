@@ -1058,6 +1058,8 @@
         </div>
         <label class="f">ملاحظة الكشفية (تظهر للمريضة مع الأسعار)</label><input class="in" id="rl-note" value="${esc(st.consult_note || '')}">
         <label class="row opt-line"><input type="checkbox" id="rl-smart" ${st.smart_fill === 'true' ? 'checked' : ''}> <span><b>التعبئة الذكية:</b> الواتساب يعرض أول شي الأيام اللي فيها مواعيد، والأوقات اللي جنبها، ويفتح يوم جديد بس لما يقرب يمتلي (أقل من <input class="in mini" type="number" id="rl-fill" value="${esc(st.fill_threshold || '6')}"> وقت فاضي)</span></label>
+        <div class="opt-line phases"><b>🗓️ مراحل تعبئة الأيام:</b> <span class="muted">الواتساب يعرض أيام المرحلة ١ أول. وإذا امتلت بنسبة <input class="in mini" type="number" id="rl-pct" min="10" max="100" value="${esc(st.phase_pct || '90')}">٪ في نفس الأسبوع يفتح أيام المرحلة ٢، وبعدها ٣. الحجز اليدوي من التطبيق مفتوح دائماً.</span>
+          <div class="ph-grid">${[6, 0, 1, 2, 3, 4, 5].filter((d) => (S.hours.find((h) => h.dow === d) || {}).active).map((d) => { const cur = String((() => { try { return (JSON.parse(st.day_phases || '{}') || {})[d]; } catch (_) { return 1; } })() ?? 1); return `<label class="ph-d p${cur}"><span>${DAYS[d]}</span><select class="in" data-ph="${d}">${[['1', 'المرحلة ١'], ['2', 'المرحلة ٢'], ['3', 'المرحلة ٣'], ['0', 'لا يُعرض']].map(([v, l]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`; }).join('')}</div></div>
         <label class="row opt-line"><input type="checkbox" id="rl-wait" ${st.waitlist_enabled !== 'false' ? 'checked' : ''}> <span><b>قائمة الانتظار:</b> المريضة تقدر تضغط "أبغى وقت أقرب"، وأول ما ينلغى موعد يوصلها الوقت تلقائياً</span></label>
         <label class="row opt-line"><span><b>تحرير المواعيد غير المؤكدة:</b> إذا ما أكّدت المريضة، يتحرر موعدها قبله بـ <select class="in mini" id="rl-rel">${[[0, 'لا (متوقف)'], [2, 'ساعتين'], [3, '3 ساعات'], [4, '4 ساعات'], [6, '6 ساعات'], [12, '12 ساعة']].map(([v, l]) => `<option value="${v}" ${Number(st.release_hours || 0) === v ? 'selected' : ''}>${l}</option>`).join('')}</select> ويروح لقائمة الانتظار</span></label>
         <label class="row opt-line"><span><b>الإنذارات:</b> الإلغاء قبل الموعد بأقل من <input class="in mini" type="number" id="rl-late" value="${esc(st.late_cancel_hours || '2')}"> ساعة، أو الإلغاء الثاني، أو عدم الحضور = إنذار. بعد <input class="in mini" type="number" id="rl-max" value="${esc(st.max_strikes || '2')}"> إنذار ما تقدر تحجز تلقائياً، وتتحول لك (0 = متوقف)</span></label>
@@ -1122,12 +1124,14 @@
     });
     $('#rl-save', el).onclick = () => guard(async () => {
       const rows = { slot_step: $('#rl-step', el).value, consult_fee: String(Number($('#rl-fee', el).value) || ''), consult_note: $('#rl-note', el).value.trim(),
+        day_phases: JSON.stringify(Object.fromEntries($$('[data-ph]', el).map((x) => [x.dataset.ph, Number(x.value)]))), phase_pct: String(Math.min(100, Math.max(10, Number($('#rl-pct', el).value) || 90))),
         smart_fill: $('#rl-smart', el).checked ? 'true' : 'false', fill_threshold: String(Number($('#rl-fill', el).value) || 6), waitlist_enabled: $('#rl-wait', el).checked ? 'true' : 'false',
         release_hours: $('#rl-rel', el).value, late_cancel_hours: String(Number($('#rl-late', el).value) || 0), max_strikes: String(Math.max(0, Number($('#rl-max', el).value) || 0)) };
       if (rows.consult_fee === '0') rows.consult_fee = '';
       for (const [key, value] of Object.entries(rows)) await api.upsert('settings', { key, value }, 'key');
       await loadRef();
     }, 'تم حفظ القواعد');
+    $$('[data-ph]', el).forEach((x) => (x.onchange = () => { x.parentElement.className = 'ph-d p' + x.value; }));
     $('#st-save', el).onclick = () => guard(async () => {
       const rows = { bot_enabled: $('#st-bot', el).checked ? 'true' : 'false', welcome: $('#st-welcome', el).value.trim(), clinic_name: $('#st-name', el).value.trim(), wa_number: normPhone($('#st-wa', el).value),
         address: $('#st-addr', el).value.trim(), location_url: $('#st-loc', el).value.trim(), lead_minutes: String(Number($('#st-lead', el).value) || 0), days_ahead: String(Number($('#st-ahead', el).value) || 14) };

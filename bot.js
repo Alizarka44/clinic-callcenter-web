@@ -57,6 +57,54 @@ export function freeSlots({ day, duration, hours, busy, step = 30, now = new Dat
   return out;
 }
 
+/**
+ * Fill the week in phases (v3.1): phase-1 weekdays are offered first; the next phase opens for a week
+ * only when that week's earlier phases are at least `pct` % booked. Phase 0 = never offered by the assistant.
+ * `phases` maps weekday (0=Sunday) to a phase number; a missing weekday counts as phase 1.
+ * Returns the set of days (yyyy-mm-dd) the assistant may offer.
+ */
+export function phaseOpenDays({ first, ahead, hours, busy, phases, pct = 90, now = new Date() }) {
+  const ph = (day) => { const v = phases ? phases[dowOf(day)] : null; return v == null || v === '' ? 1 : Number(v); };
+  const weekOf = (day) => addDays(day, -((dowOf(day) + 1) % 7)); // weeks start on Saturday
+  const nowMs = new Date(now).getTime();
+  const mins = (day) => {
+    const h = (hours || []).find((x) => x.dow === dowOf(day) && x.active);
+    if (!h) return [0, 0];
+    let open = 0, booked = 0;
+    for (const [o, c] of [[h.open1, h.close1], [h.open2, h.close2]].filter(([o, c]) => o && c)) {
+      const a = Math.max(atRiyadh(day, o).getTime(), nowMs), z = atRiyadh(day, c).getTime();
+      if (z <= a) continue;
+      const over = (b) => Math.max(0, Math.min(z, new Date(b.ends_at).getTime()) - Math.max(a, new Date(b.starts_at).getTime()));
+      const blocked = (busy || []).filter((b) => !isAppt(b)).reduce((t, b) => t + over(b), 0);
+      open += Math.max(0, z - a - blocked);
+      booked += (busy || []).filter(isAppt).reduce((t, b) => t + over(b), 0);
+    }
+    return [open, booked];
+  };
+  const weeks = new Map();
+  for (let i = 0; i <= ahead; i++) {
+    const day = addDays(first, i), p = ph(day);
+    if (!(p > 0)) continue;
+    const [open, booked] = mins(day);
+    if (!open) continue;
+    const w = weekOf(day);
+    if (!weeks.has(w)) weeks.set(w, new Map());
+    const g = weeks.get(w).get(p) || { open: 0, booked: 0, days: [] };
+    g.open += open; g.booked += booked; g.days.push(day);
+    weeks.get(w).set(p, g);
+  }
+  const allowed = new Set();
+  for (const groups of weeks.values()) {
+    for (const p of [...groups.keys()].sort((a, b) => a - b)) {
+      const g = groups.get(p);
+      g.days.forEach((d) => allowed.add(d));
+      if ((g.booked / g.open) * 100 < pct) break; // this phase still has room: later phases stay closed
+    }
+  }
+  return allowed;
+}
+const parsePhases = (v) => { try { const o = JSON.parse(v || ''); return o && typeof o === 'object' && Object.values(o).some((x) => Number(x) !== 1) ? o : null; } catch (_) { return null; } };
+
 /** Opening hours as short Arabic lines, days with the same hours grouped. */
 export function hoursText(hours) {
   const groups = new Map();
@@ -135,9 +183,12 @@ export function createBot(store) {
     const c = await ctxSlots(st, null, addDays(ymd(store.now()), ahead));
     if (!c) return chooseService();
     const smart = s.smart_fill === 'true';
+    const phases = parsePhases(s.day_phases);
+    const openSet = phases ? phaseOpenDays({ first: c.first, ahead, hours: c.opt.hours, busy: c.opt.busy, phases, pct: Number(s.phase_pct) || 90, now: store.now() }) : null;
     const days = [];
     for (let i = 0; i <= ahead; i++) {
       const day = addDays(c.first, i);
+      if (openSet && !openSet.has(day)) continue;
       const n = freeSlots({ day, ...c.opt }).length;
       if (!n) continue;
       const from = atRiyadh(day, '00:00').getTime(), to = atRiyadh(addDays(day, 1), '00:00').getTime();

@@ -614,3 +614,11 @@ select.in.mini { width: auto; }
   .bottom-nav .nav-add:active { transform: translateX(-50%) scale(.93); }
   .bottom-nav button:nth-child(2) { margin-inline-end: 34px; } .bottom-nav button:nth-child(3) { margin-inline-start: 34px; }
 }
+
+/* v3.1 day phases */
+.phases { display: block !important; }
+.ph-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px; margin-top: 10px; }
+.ph-d { display: flex; flex-direction: column; gap: 4px; border-radius: 14px; padding: 8px; border: 1.5px solid #e2e8f0; background: #f8fafc; }
+.ph-d span { font-weight: 800; font-size: 14px; }
+.ph-d select { width: 100%; }
+.ph-d.p1 { background: #ecfdf5; border-color: #6ee7b7; } .ph-d.p2 { background: #eff6ff; border-color: #93c5fd; } .ph-d.p3 { background: #f5f3ff; border-color: #c4b5fd; } .ph-d.p0 { background: #f1f5f9; border-color: #cbd5e1; opacity: .75; }
