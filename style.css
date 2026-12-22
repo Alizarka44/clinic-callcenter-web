@@ -489,3 +489,11 @@ select.in.mini { width: auto; }
 .ag-empty { padding: 12px; color: var(--mut); font-size: 14px; }
 .ag-free { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 12px 12px; font-size: 13px; color: #0f766e; font-weight: 700; }
 .ag-free button { border: 1.5px dashed #5eead4; background: #f0fdfa; color: #0f766e; border-radius: 999px; padding: 3px 10px; font-size: 12.5px; cursor: pointer; }
+
+/* ================= v2.6: users ================= */
+.u-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.u-row { display: flex; align-items: center; gap: 10px; background: #f8fafc; border: 1px solid var(--line); border-radius: 14px; padding: 8px 10px; flex-wrap: wrap; }
+.u-row.off { opacity: .55; }
+.u-row .grow { flex: 1; min-width: 120px; }
+.u-row .av { background: linear-gradient(135deg, #5eead4, #0d9488); color: #fff; width: 36px; height: 36px; }
+.u-row select.in.mini { width: auto; }

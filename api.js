@@ -382,7 +382,14 @@
           save(); emit('messages');
           return { ok: true, total: people.length, sent: people.length, failed: 0 };
         }
-        if (name === 'staff-admin') return { ok: true };
+        if (name === 'staff-admin') {
+          if (body.action === 'create') {
+            if (db.staff.some((x) => x.username === body.username)) { const e = new Error('User already registered'); throw e; }
+            const id = uid(); db.staff.push({ id, name: body.name, username: body.username, role: body.role || 'reception', active: true, created_at: now() }); save(); emit('staff'); return { ok: true, id };
+          }
+          if (body.action === 'active') { const u = db.staff.find((x) => x.id === body.id); if (u) u.active = !!body.active; save(); emit('staff'); }
+          return { ok: true };
+        }
         throw new Error('fn ' + name);
       },
       async media() { return null; },

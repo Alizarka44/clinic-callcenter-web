@@ -67,6 +67,8 @@
     if (m.includes('contacts_phone_key') || e.code === '23505') return 'رقم الجوال مسجل مسبقاً';
     if (all.includes('Invalid login') || all.includes('invalid_credentials')) return 'اسم المستخدم أو كلمة المرور غير صحيحة';
     if (m === 'NOT_STAFF' || m === 'ADMIN_ONLY') return 'لا تملكين صلاحية لهذا الإجراء';
+    if (all.includes('USERNAME_TAKEN') || all.includes('already registered')) return 'اسم المستخدم مستخدم من قبل، اختاري اسم ثاني';
+    if (all.includes('BAD_USERNAME')) return 'اسم المستخدم: حروف إنجليزية أو أرقام فقط';
     if (all.includes('not connected')) return 'الواتساب غير مربوط بعد (يحتاج إعداد Meta)';
     return (e && e.message) || 'حدث خطأ';
   }
@@ -128,6 +130,8 @@
   // ------------------------------------------------------------------ shell & routing
   const NAV = [['today', '📅', 'المواعيد'], ['inbox', '💬', 'الرسائل'], ['offers', '🔥', 'العروض'], ['patients', '👥', 'المريضات'], ['reports', '📊', 'التقارير'], ['links', '🔗', 'روابط الواتساب'], ['admin', '⚙️', 'الإعدادات']];
   const MOBILE = ['today', 'inbox', 'offers', 'more'];
+  const isAdmin = () => !S.me || S.me.role === 'admin';
+  const ROLES = { admin: 'مدير (كل الصلاحيات)', doctor: 'دكتورة', reception: 'استقبال' };
   let need = 0;
   const route = () => { const [page, id] = (location.hash.replace(/^#/, '') || 'today').split('/'); return { page, id }; };
   window.addEventListener('hashchange', () => render());
@@ -138,7 +142,7 @@
     return `<div class="shell">
       <aside class="side">
         <div class="brand">${esc(S.settings.clinic_name || 'العيادة')}<small>${S.settings.bot_enabled === 'false' ? '⏸️ الرد التلقائي متوقف' : '🤖 الحجز التلقائي يعمل'}</small></div>
-        ${NAV.map(([k, ic, l]) => `<button class="nav-btn ${on(k)}" data-go="${k}"><span class="ic">${ic}</span>${l}${badge(k)}</button>`).join('')}
+        ${NAV.filter(([k]) => k !== 'admin' || isAdmin()).map(([k, ic, l]) => `<button class="nav-btn ${on(k)}" data-go="${k}"><span class="ic">${ic}</span>${l}${badge(k)}</button>`).join('')}
         <div class="grow"></div>
         ${api.mode === 'demo' ? '<button class="nav-btn sim-btn" data-sim><span class="ic">📱</span>جرّبي كمريضة</button>' : ''}
         <button class="nav-btn" data-logout><span class="ic">⎋</span>خروج</button>
@@ -159,7 +163,7 @@
     $('[data-logout]').onclick = logout;
     const more = $('[data-more]');
     if (more) more.onclick = () => modal(`<h2>المزيد</h2><div class="more-grid">
-        ${NAV.slice(3).map(([k, ic, l]) => `<button class="btn" data-g="${k}">${ic} ${l}</button>`).join('')}
+        ${NAV.slice(3).filter(([k]) => k !== 'admin' || isAdmin()).map(([k, ic, l]) => `<button class="btn" data-g="${k}">${ic} ${l}</button>`).join('')}
         ${api.mode === 'demo' ? '<button class="btn acc" data-g="sim">📱 جرّبي كمريضة</button>' : ''}<button class="btn bad" data-lo>⎋ خروج</button></div>`,
       (m, close) => { $$('[data-g]', m).forEach((b) => (b.onclick = () => { close(); if (b.dataset.g === 'sim') simulator(); else location.hash = b.dataset.g; })); $('[data-lo]', m).onclick = () => { close(); logout(); }; });
     $$('[data-sim]').forEach((b) => (b.onclick = simulator));
@@ -905,7 +909,18 @@
     const hourRow = (h) => `<div class="hrow" data-dow="${h.dow}"><label class="row day"><input type="checkbox" data-k="active" ${h.active ? 'checked' : ''}> <b>${DAYS[h.dow]}</b></label>
       <span class="row"><input class="in" type="time" data-k="open1" value="${esc(h.open1 || '')}"> – <input class="in" type="time" data-k="close1" value="${esc(h.close1 || '')}"></span>
       <span class="row muted">فترة ثانية: <input class="in" type="time" data-k="open2" value="${esc(h.open2 || '')}"> – <input class="in" type="time" data-k="close2" value="${esc(h.close2 || '')}"></span></div>`;
+    if (!isAdmin()) { el.innerHTML = '<div class="empty">الإعدادات للمدير فقط</div>'; return; }
+    const staff = await api.rows('staff', { order: ['created_at'] });
     el.innerHTML = `<div class="page-h"><h1>الإعدادات</h1></div>
+      <div class="card users"><h3>👥 المستخدمين</h3>
+        <p class="muted">كل شخص يدخل باسم مستخدم وكلمة مرور خاصة فيه، ويشوف نفس المواعيد والرسائل لحظة بلحظة. "الاستقبال" يحجز ويرد على الرسائل، وما يشوف الإعدادات.</p>
+        <div class="u-list">${staff.map((u) => `<div class="u-row ${u.active ? '' : 'off'}" data-uid="${u.id}">
+          <span class="av">${esc((u.name || '؟').trim()[0])}</span>
+          <span class="grow"><b>${esc(u.name)}</b>${u.id === S.me.id ? ' <span class="chip">أنت</span>' : ''}<br><span class="muted ltr">${esc(u.username || '')}</span></span>
+          <select class="in mini" data-role ${u.id === S.me.id ? 'disabled' : ''}>${Object.entries(ROLES).map(([k, l]) => `<option value="${k}" ${u.role === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          <button class="btn sm" data-pw title="تغيير كلمة المرور">🔑</button>
+          ${u.id === S.me.id ? '' : `<button class="btn sm ${u.active ? 'bad' : 'ok'}" data-act>${u.active ? 'إيقاف' : 'تفعيل'}</button>`}</div>`).join('')}</div>
+        <div class="acts"><button class="btn pri" id="u-add">＋ إضافة مستخدم</button></div></div>
       <div class="card"><h3>🤖 الرد التلقائي في الواتساب</h3>
         <label class="row"><input type="checkbox" id="st-bot" ${st.bot_enabled !== 'false' ? 'checked' : ''}> الحجز والرد التلقائي يعمل</label>
         <label class="f">رسالة الترحيب</label><input class="in" id="st-welcome" value="${esc(st.welcome || '')}">
@@ -939,6 +954,33 @@
         <button class="btn sm" id="sv-add" style="margin-top:8px">＋ خدمة</button></div>
       <div class="card"><h3>💬 ردودي الجاهزة</h3>${S.quick.map((q) => `<div class="row" style="margin-bottom:6px;align-items:flex-start"><input class="in" style="width:130px" value="${esc(q.title)}" data-qt="${q.id}"><textarea class="in grow" rows="2" data-qb="${q.id}">${esc(q.body)}</textarea><button class="icon-btn" data-qd="${q.id}" aria-label="حذف">🗑</button></div>`).join('')}
         <button class="btn sm" id="qr-add">＋ رد جاهز</button></div>`;
+    $('#u-add', el).onclick = () => modal(`<h2>＋ مستخدم جديد</h2>
+        <label class="f">الاسم</label><input class="in" id="nu-name" placeholder="مثلاً: سارة الاستقبال">
+        <label class="f">اسم المستخدم (حروف إنجليزية أو أرقام)</label><input class="in ltr" id="nu-user" placeholder="sara" autocapitalize="off" style="width:100%">
+        <label class="f">كلمة المرور (6 أحرف أو أكثر)</label><input class="in ltr" id="nu-pass" type="text" style="width:100%">
+        <label class="f">الصلاحية</label><select class="in" id="nu-role">${Object.entries(ROLES).map(([k, l]) => `<option value="${k}" ${k === 'reception' ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <div class="acts"><button class="btn pri" id="nu-ok">إضافة</button><button class="btn" data-close>إلغاء</button></div>`, (m, close) => {
+      $('#nu-ok', m).onclick = () => guard(async () => {
+        const username = $('#nu-user', m).value.trim().toLowerCase();
+        if (!$('#nu-name', m).value.trim()) return toast('اكتبي الاسم', true);
+        if (!/^[a-z0-9._-]{3,30}$/.test(username)) return toast('اسم المستخدم: 3 حروف إنجليزية أو أرقام على الأقل، بدون مسافات', true);
+        if ($('#nu-pass', m).value.length < 6) return toast('كلمة المرور 6 أحرف على الأقل', true);
+        await api.fn('staff-admin', { action: 'create', name: $('#nu-name', m).value.trim(), username, password: $('#nu-pass', m).value, role: $('#nu-role', m).value });
+        close(); toast(`تمت الإضافة ✅ يدخل باسم: ${username}`); pageAdmin(el);
+      });
+    });
+    $$('.u-row', el).forEach((row) => {
+      const id = row.dataset.uid; const u = staff.find((x) => x.id === id);
+      const sel = $('[data-role]', row); if (sel) sel.onchange = () => guard(async () => { await api.update('staff', id, { role: sel.value }); }, 'تم تغيير الصلاحية');
+      const act = $('[data-act]', row); if (act) act.onclick = () => guard(async () => { await api.fn('staff-admin', { action: 'active', id, active: !u.active }); pageAdmin(el); }, u.active ? 'تم إيقاف المستخدم' : 'تم التفعيل');
+      $('[data-pw]', row).onclick = () => modal(`<h2>🔑 كلمة مرور جديدة لـ ${esc(u.name)}</h2><input class="in ltr" id="pw-new" type="text" style="width:100%" placeholder="6 أحرف أو أكثر">
+          <div class="acts"><button class="btn pri" id="pw-ok">حفظ</button><button class="btn" data-close>إلغاء</button></div>`, (m, close) => {
+        $('#pw-ok', m).onclick = () => guard(async () => {
+          if ($('#pw-new', m).value.length < 6) return toast('كلمة المرور 6 أحرف على الأقل', true);
+          await api.fn('staff-admin', { action: 'password', id, password: $('#pw-new', m).value }); close(); toast('تم تغيير كلمة المرور ✅');
+        });
+      });
+    });
     $('#rl-save', el).onclick = () => guard(async () => {
       const rows = { slot_step: $('#rl-step', el).value, consult_fee: String(Number($('#rl-fee', el).value) || ''), consult_note: $('#rl-note', el).value.trim(),
         smart_fill: $('#rl-smart', el).checked ? 'true' : 'false', fill_threshold: String(Number($('#rl-fill', el).value) || 6), waitlist_enabled: $('#rl-wait', el).checked ? 'true' : 'false',
