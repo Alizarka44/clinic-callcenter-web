@@ -61,13 +61,13 @@
   }
   const windowOpen = (c) => c && c.last_inbound_at && Date.now() - new Date(c.last_inbound_at).getTime() < 24 * 3600 * 1000;
   function errText(e) {
-    const m = (e && (e.code || e.message)) || '';
-    if (m.includes('DOUBLE_BOOKING')) return 'يوجد موعد آخر في نفس الوقت';
+    const m = (e && (e.code || e.message)) || ''; const all = String((e && e.code) || '') + ' ' + String((e && e.message) || '');
+    if (all.includes('DOUBLE_BOOKING')) return 'يوجد موعد آخر في نفس الوقت';
     if (m === 'WINDOW_CLOSED') return 'مرّ أكثر من 24 ساعة على آخر رسالة من المريضة، استخدمي قالب المتابعة';
     if (m.includes('contacts_phone_key') || e.code === '23505') return 'رقم الجوال مسجل مسبقاً';
-    if (m.includes('Invalid login')) return 'اسم المستخدم أو كلمة المرور غير صحيحة';
+    if (all.includes('Invalid login') || all.includes('invalid_credentials')) return 'اسم المستخدم أو كلمة المرور غير صحيحة';
     if (m === 'NOT_STAFF' || m === 'ADMIN_ONLY') return 'لا تملكين صلاحية لهذا الإجراء';
-    if (m.includes('not connected')) return 'الواتساب غير مربوط بعد (يحتاج إعداد Meta)';
+    if (all.includes('not connected')) return 'الواتساب غير مربوط بعد (يحتاج إعداد Meta)';
     return (e && e.message) || 'حدث خطأ';
   }
   let toastT;
