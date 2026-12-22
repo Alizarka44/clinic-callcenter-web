@@ -135,7 +135,12 @@
   const buildDate = () => { const m = BUILD.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/); if (!m) return ''; const d = new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+03:00`); return `${fShort.format(d)} ${t12(d)}`; };
   const verLine = () => `الإصدار ${esc(window.CLINIC_VERSION || '')} · تحديث <b class="ltr">${esc(BUILD)}</b>${buildDate() ? ` <span>(${esc(buildDate())})</span>` : ''}`;
   const isAdmin = () => !S.me || S.me.role === 'admin';
-  const ROLES = { admin: 'مدير (كل الصلاحيات)', doctor: 'دكتورة', reception: 'استقبال' };
+  const ROLES = { admin: '👑 مدير (كل الصلاحيات)', doctor: 'دكتورة', reception: 'استقبال' };
+  // v2.8 per-user page permissions, set by the admin; kept in settings.staff_perms as {uid: {page: false}}
+  const PERMS = [['today', '📅 المواعيد'], ['inbox', '💬 الرسائل'], ['offers', '🔥 العروض'], ['patients', '👥 المريضات'], ['reports', '📊 التقارير'], ['links', '🔗 الروابط']];
+  const permMap = () => { try { return JSON.parse(S.settings.staff_perms || '{}') || {}; } catch (_) { return {}; } };
+  const can = (k, u = S.me) => { if (k === 'patient') k = 'patients'; if (k === 'admin') return !u || u.role === 'admin'; if (!u || u.role === 'admin') return true; return (permMap()[u.id] || {})[k] !== false; };
+  const firstPage = () => (NAV.find(([k]) => can(k)) || ['today'])[0];
   let need = 0;
   const route = () => { const [page, id] = (location.hash.replace(/^#/, '') || 'today').split('/'); return { page, id }; };
   window.addEventListener('hashchange', () => render());
@@ -146,7 +151,7 @@
     return `<div class="shell">
       <aside class="side">
         <div class="brand">${esc(S.settings.clinic_name || 'العيادة')}<small>${S.settings.bot_enabled === 'false' ? '⏸️ الرد التلقائي متوقف' : '🤖 الحجز التلقائي يعمل'}</small></div>
-        ${NAV.filter(([k]) => k !== 'admin' || isAdmin()).map(([k, ic, l]) => `<button class="nav-btn ${on(k)}" data-go="${k}"><span class="ic">${ic}</span>${l}${badge(k)}</button>`).join('')}
+        ${NAV.filter(([k]) => can(k)).map(([k, ic, l]) => `<button class="nav-btn ${on(k)}" data-go="${k}"><span class="ic">${ic}</span>${l}${badge(k)}</button>`).join('')}
         <div class="grow"></div>
         ${api.mode === 'demo' ? '<button class="nav-btn sim-btn" data-sim><span class="ic">📱</span>جرّبي كمريضة</button>' : ''}
         <button class="nav-btn" data-logout><span class="ic">⎋</span>خروج</button>
@@ -156,7 +161,7 @@
         ${api.mode === 'demo' ? `<div class="demo-bar">نسخة تجريبية ببيانات وهمية. <button class="btn sm acc" data-sim>📱 جرّبي الحجز كمريضة</button><button class="btn sm" data-reset>إعادة البيانات</button></div>` : ''}
         <div class="page ${page === 'inbox' ? 'inbox-page' : ''}" id="page"></div>
       </main>
-      <nav class="bottom-nav">${MOBILE.map((k) => {
+      <nav class="bottom-nav">${MOBILE.filter((k) => k === 'more' || can(k)).map((k) => {
         if (k === 'more') return `<button data-more class="${['patients', 'patient', 'reports', 'links', 'admin'].includes(page) ? 'on' : ''}"><span class="ic">☰</span>المزيد</button>`;
         const [, ic, l] = NAV.find((n) => n[0] === k);
         return `<button data-go="${k}" class="${on(k)}"><span class="ic">${ic}</span>${l}${badge(k)}</button>`;
@@ -168,7 +173,7 @@
     $('[data-logout]').onclick = logout;
     const more = $('[data-more]');
     if (more) more.onclick = () => modal(`<h2>المزيد</h2><div class="more-grid">
-        ${NAV.slice(3).filter(([k]) => k !== 'admin' || isAdmin()).map(([k, ic, l]) => `<button class="btn" data-g="${k}">${ic} ${l}</button>`).join('')}
+        ${NAV.slice(3).filter(([k]) => can(k)).map(([k, ic, l]) => `<button class="btn" data-g="${k}">${ic} ${l}</button>`).join('')}
         ${api.mode === 'demo' ? '<button class="btn acc" data-g="sim">📱 جرّبي كمريضة</button>' : ''}<button class="btn bad" data-lo>⎋ خروج</button><div class="ver dark">${verLine()}</div></div>`,
       (m, close) => { $$('[data-g]', m).forEach((b) => (b.onclick = () => { close(); if (b.dataset.g === 'sim') simulator(); else location.hash = b.dataset.g; })); $('[data-lo]', m).onclick = () => { close(); logout(); }; });
     $$('[data-sim]').forEach((b) => (b.onclick = simulator));
@@ -183,6 +188,7 @@
     if (lastPage !== page || !$('#page')) { $('#app').innerHTML = shell(page); bindShell(); lastPage = page; }
     const el = $('#page');
     const pages = { today: pageToday, inbox: pageInbox, offers: pageOffers, patients: pagePatients, patient: pagePatient, reports: pageReports, links: pageLinks, admin: pageAdmin };
+    if (!can(page in pages ? page : 'today')) { if (can(firstPage())) { location.hash = firstPage(); return; } el.innerHTML = '<div class="empty">🔒 ما عندك صلاحية لهذي الصفحة. كلّم المدير.</div>'; return; }
     try { await (pages[page] || pageToday)(el, id); } catch (e) { console.error(e); el.innerHTML = `<div class="empty">تعذر التحميل: ${esc(errText(e))}</div>`; }
   }
   async function updateNeed() {
@@ -956,15 +962,20 @@
       <span class="row muted">فترة ثانية: <input class="in" type="time" data-k="open2" value="${esc(h.open2 || '')}"> – <input class="in" type="time" data-k="close2" value="${esc(h.close2 || '')}"></span></div>`;
     if (!isAdmin()) { el.innerHTML = '<div class="empty">الإعدادات للمدير فقط</div>'; return; }
     const staff = await api.rows('staff', { order: ['created_at'] });
+    const admins = staff.filter((u) => u.role === 'admin' && u.active);
+    const pm = permMap();
+    const permLine = (u) => u.role === 'admin' ? '<div class="u-perms"><span class="pchip all">👑 كل الصلاحيات + الإعدادات والمستخدمين</span></div>'
+      : `<div class="u-perms">${PERMS.map(([k, l]) => `<button class="pchip ${(pm[u.id] || {})[k] === false ? 'off' : 'on'}" data-perm="${k}" aria-pressed="${(pm[u.id] || {})[k] !== false}">${(pm[u.id] || {})[k] === false ? '✕' : '✓'} ${l}</button>`).join('')}</div>`;
     el.innerHTML = `<div class="page-h"><h1>الإعدادات</h1></div>
       <div class="card users"><h3>👥 المستخدمين</h3>
-        <p class="muted">كل شخص يدخل باسم مستخدم وكلمة مرور خاصة فيه، ويشوف نفس المواعيد والرسائل لحظة بلحظة. "الاستقبال" يحجز ويرد على الرسائل، وما يشوف الإعدادات.</p>
-        <div class="u-list">${staff.map((u) => `<div class="u-row ${u.active ? '' : 'off'}" data-uid="${u.id}">
+        <div class="adm-banner"><span class="crown">👑</span><span class="grow">المدير: <b>${admins.map((u) => esc(u.name)).join('، ') || '—'}</b><br><small>المدير هو الوحيد اللي يضيف المستخدمين، ويحدد صلاحياتهم، ويغيّر الإعدادات.</small></span></div>
+        <p class="muted">اضغط على أي صلاحية تحت اسم المستخدم عشان تفتحها ✓ أو تقفلها ✕. الصفحة المقفولة ما تطلع له أبداً.</p>
+        <div class="u-list">${staff.map((u) => `<div class="u-row ${u.active ? '' : 'off'} ${u.role === 'admin' ? 'is-admin' : ''}" data-uid="${u.id}"><div class="u-top">
           <span class="av">${esc((u.name || '؟').trim()[0])}</span>
-          <span class="grow"><b>${esc(u.name)}</b>${u.id === S.me.id ? ' <span class="chip">أنت</span>' : ''}<br><span class="muted ltr">${esc(u.username || '')}</span></span>
+          <span class="grow"><b>${esc(u.name)}</b>${u.role === 'admin' ? ' <span class="chip adm">👑 المدير</span>' : ''}${u.id === S.me.id ? ' <span class="chip">أنت</span>' : ''}<br><span class="muted ltr">${esc(u.username || '')}</span></span>
           <select class="in mini" data-role ${u.id === S.me.id ? 'disabled' : ''}>${Object.entries(ROLES).map(([k, l]) => `<option value="${k}" ${u.role === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
           <button class="btn sm" data-pw title="تغيير كلمة المرور">🔑</button>
-          ${u.id === S.me.id ? '' : `<button class="btn sm ${u.active ? 'bad' : 'ok'}" data-act>${u.active ? 'إيقاف' : 'تفعيل'}</button>`}</div>`).join('')}</div>
+          ${u.id === S.me.id ? '' : `<button class="btn sm ${u.active ? 'bad' : 'ok'}" data-act>${u.active ? 'إيقاف' : 'تفعيل'}</button>`}</div>${permLine(u)}</div>`).join('')}</div>
         <div class="acts"><button class="btn pri" id="u-add">＋ إضافة مستخدم</button></div></div>
       <div class="card"><h3>🤖 الرد التلقائي في الواتساب</h3>
         <label class="row"><input type="checkbox" id="st-bot" ${st.bot_enabled !== 'false' ? 'checked' : ''}> الحجز والرد التلقائي يعمل</label>
@@ -1004,19 +1015,38 @@
         <label class="f">اسم المستخدم (حروف إنجليزية أو أرقام)</label><input class="in ltr" id="nu-user" placeholder="sara" autocapitalize="off" style="width:100%">
         <label class="f">كلمة المرور (6 أحرف أو أكثر)</label><input class="in ltr" id="nu-pass" type="text" style="width:100%">
         <label class="f">الصلاحية</label><select class="in" id="nu-role">${Object.entries(ROLES).map(([k, l]) => `<option value="${k}" ${k === 'reception' ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <div id="nu-perms"><label class="f">الصفحات اللي يقدر يفتحها</label><div class="u-perms">${PERMS.map(([k, l]) => `<label class="pchip on"><input type="checkbox" data-np="${k}" checked> ${l}</label>`).join('')}</div></div>
         <div class="acts"><button class="btn pri" id="nu-ok">إضافة</button><button class="btn" data-close>إلغاء</button></div>`, (m, close) => {
+      const roleSel = $('#nu-role', m); roleSel.onchange = () => { $('#nu-perms', m).hidden = roleSel.value === 'admin'; };
+      $$('[data-np]', m).forEach((c) => (c.onchange = () => c.parentElement.classList.toggle('on', c.checked)));
       $('#nu-ok', m).onclick = () => guard(async () => {
         const username = $('#nu-user', m).value.trim().toLowerCase();
         if (!$('#nu-name', m).value.trim()) return toast('اكتبي الاسم', true);
         if (!/^[a-z0-9._-]{3,30}$/.test(username)) return toast('اسم المستخدم: 3 حروف إنجليزية أو أرقام على الأقل، بدون مسافات', true);
         if ($('#nu-pass', m).value.length < 6) return toast('كلمة المرور 6 أحرف على الأقل', true);
-        await api.fn('staff-admin', { action: 'create', name: $('#nu-name', m).value.trim(), username, password: $('#nu-pass', m).value, role: $('#nu-role', m).value });
+        const off = $$('[data-np]', m).filter((c) => !c.checked).map((c) => c.dataset.np);
+        if (roleSel.value !== 'admin' && off.length === PERMS.length) return toast('اختر صفحة وحدة على الأقل', true);
+        const res = await api.fn('staff-admin', { action: 'create', name: $('#nu-name', m).value.trim(), username, password: $('#nu-pass', m).value, role: roleSel.value });
+        if (off.length && roleSel.value !== 'admin' && res && res.id) {
+          const all = permMap(); all[res.id] = Object.fromEntries(off.map((k) => [k, false]));
+          await api.upsert('settings', { key: 'staff_perms', value: JSON.stringify(all) }, 'key'); S.settings.staff_perms = JSON.stringify(all);
+        }
         close(); toast(`تمت الإضافة ✅ يدخل باسم: ${username}`); pageAdmin(el);
       });
     });
     $$('.u-row', el).forEach((row) => {
       const id = row.dataset.uid; const u = staff.find((x) => x.id === id);
-      const sel = $('[data-role]', row); if (sel) sel.onchange = () => guard(async () => { await api.update('staff', id, { role: sel.value }); }, 'تم تغيير الصلاحية');
+      const sel = $('[data-role]', row); if (sel) sel.onchange = async () => {
+        if (sel.value === 'admin' && !(await ask('👑 تعيين مدير', `${u.name} بيصير مدير ويقدر يضيف مستخدمين ويغيّر صلاحياتهم والإعدادات. متأكد؟`))) { sel.value = u.role; return; }
+        guard(async () => { await api.update('staff', id, { role: sel.value }); pageAdmin(el); }, sel.value === 'admin' ? `صار ${u.name} مدير 👑` : 'تم تغيير الصلاحية');
+      };
+      $$('[data-perm]', row).forEach((b) => (b.onclick = () => guard(async () => {
+        const all = permMap(); const mine = { ...(all[id] || {}) }; const k = b.dataset.perm;
+        if (mine[k] === false) delete mine[k]; else mine[k] = false;
+        if (PERMS.every(([p]) => mine[p] === false)) return toast('لازم تبقى صفحة وحدة على الأقل مفتوحة', true);
+        all[id] = mine; await api.upsert('settings', { key: 'staff_perms', value: JSON.stringify(all) }, 'key');
+        S.settings.staff_perms = JSON.stringify(all); pageAdmin(el);
+      }, 'تم حفظ الصلاحيات ✅')));
       const act = $('[data-act]', row); if (act) act.onclick = () => guard(async () => { await api.fn('staff-admin', { action: 'active', id, active: !u.active }); pageAdmin(el); }, u.active ? 'تم إيقاف المستخدم' : 'تم التفعيل');
       $('[data-pw]', row).onclick = () => modal(`<h2>🔑 كلمة مرور جديدة لـ ${esc(u.name)}</h2><input class="in ltr" id="pw-new" type="text" style="width:100%" placeholder="6 أحرف أو أكثر">
           <div class="acts"><button class="btn pri" id="pw-ok">حفظ</button><button class="btn" data-close>إلغاء</button></div>`, (m, close) => {
