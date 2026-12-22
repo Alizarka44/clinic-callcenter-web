@@ -188,10 +188,11 @@
 
   // ================================================================== TODAY (the appointment book)
   async function pageToday(el) {
-    const view = S.view || 'board';
+    const view = S.view || (innerWidth < 700 ? 'agenda' : 'board');
+    const agenda = view === 'agenda';
     const day = S.day;
     const week = view === 'week';
-    const from = week ? day : day, to = week ? addDays(day, 7) : addDays(day, 1);
+    const from = day, to = addDays(day, week ? 7 : agenda ? 14 : 1);
     const [list, blocks, waiting] = await Promise.all([
       api.rows('appointments', { select: '*, contacts(id,name,wa_name,phone,last_inbound_at,strikes)', gte: { starts_at: dayStart(from) }, lt: { starts_at: dayStart(to) }, order: ['starts_at'] }),
       api.rows('blocks', { lt: { starts_at: dayStart(to) }, gt: { ends_at: dayStart(from) } }),
@@ -209,23 +210,26 @@
     el.innerHTML = `
       <div class="day-strip">${strip.map((d) => `<button data-day="${d}" class="${d === day ? 'on' : ''}"><b>${dayName(d)}</b><span>${esc(fShort.format(new Date(at(d, '12:00'))))}</span></button>`).join('')}
         <input type="date" class="in" id="td-date" value="${day}" aria-label="اختيار يوم"></div>
-      ${view === 'list' ? `<div class="today-h">
+      ${agenda ? `<div class="today-h"><div><h1>📒 الأجندة</h1><div class="muted">${list.filter((a) => a.status !== 'cancelled').length} موعد في الأسبوعين الجايين${waitN ? ` · 🔔 ${waitN} بانتظار وقت أقرب` : ''}</div></div>
+        <button class="btn pri big" id="td-add">＋ موعد</button></div>` : view === 'list' ? `<div class="today-h">
         <div><h1>${esc(fDate.format(new Date(at(day, '12:00'))))}</h1>
           <div class="muted">${closed ? '🚪 العيادة مغلقة في هذا اليوم' : `${liveA.length} موعد${viaBot ? ` · ${viaBot} حجزن من الواتساب تلقائياً` : ''}${income ? ` · ${money(income)}` : ''}`}${waitN ? ` · 🔔 ${waitN} بانتظار وقت أقرب` : ''}</div></div>
         <button class="btn pri big" id="td-add">＋ موعد</button>
       </div>` : heroCard(day, week, list, dayList, blocks, { income, viaBot, waitN, closed })}
-      <div class="tabs view-tabs" id="td-view">${[['board', '◧ لوحة اليوم'], ['week', '▦ الأسبوع'], ['list', '☰ قائمة']].map(([k, l]) => `<button data-v="${k}" class="${view === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div class="tabs view-tabs" id="td-view">${[['agenda', '📒 أجندة'], ['board', '◧ لوحة اليوم'], ['week', '▦ الأسبوع'], ['list', '☰ قائمة']].map(([k, l]) => `<button data-v="${k}" class="${view === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div id="td-body"></div>
       ${!week && view === 'list' && !closed && free.length ? `<div class="card free"><b>أوقات فاضية (${free.length})</b><div class="chips">${free.slice(0, 36).map((t) => `<button class="chip" data-free="${t.toISOString()}">${esc(t12(t))}</button>`).join('')}</div>
         <div class="muted">المريضات يشوفن هذي الأوقات في الواتساب ويحجزن لحالهن. اضغطي على وقت لحجزه يدوياً.</div></div>` : ''}
       ${view === 'board' ? `<div class="legend">${S.services.filter((x) => x.active !== false && x.name).map((x) => `<span class="lg-s" style="--c:${svcColor(x.id)}">${esc(x.name)}</span>`).join('')}
         <span class="lg-sep"></span><span class="pill st-booked">محجوز</span><span class="pill st-confirmed">مؤكد</span><span class="pill st-done">حضرت</span><span class="pill st-no_show">ما حضرت</span><span class="lg-gap">فراغ قابل للحجز</span></div>` : ''}`;
     const body = $('#td-body', el);
-    if (view === 'list') body.innerHTML = listView(dayList, closed);
+    if (agenda) body.innerHTML = agendaView(day, list, blocks);
+    else if (view === 'list') body.innerHTML = listView(dayList, closed);
     else if (view === 'week') body.innerHTML = weekBoard(day, list, blocks);
     else body.innerHTML = closed && !dayList.length ? `<div class="empty">يوم إجازة 🌿</div>` : dayBoard(day, dayList, blocks);
     const go = (d) => { S.day = d; pageToday(el); };
     $$('[data-day]', el).forEach((b) => (b.onclick = () => { if (week) S.view = 'board'; go(b.dataset.day); }));
+    $$('[data-addday]', el).forEach((b) => (b.onclick = () => addAppt({ day: b.dataset.addday })));
     $$('[data-wday]', el).forEach((b) => (b.onclick = () => { S.view = 'board'; go(b.dataset.wday); }));
     $$('#td-view button', el).forEach((b) => (b.onclick = () => { S.view = b.dataset.v; pageToday(el); }));
     $('#td-date', el).onchange = (e) => e.target.value && go(e.target.value);
@@ -367,6 +371,31 @@
     if (day === today() && st.nowMin > lo && st.nowMin < hi) html += `<div class="tl-now" style="top:${y(st.nowMin)}px"><span>الآن ${esc(minLabel(st.nowMin))}</span></div>`;
     const cancelled = appts.filter((x) => x.status === 'cancelled');
     return html + '</div>' + (cancelled.length ? `<div class="cxl"><b>ملغية:</b> ${cancelled.map((a) => `<span class="cxl-i">${esc(t12(a.starts_at))} ${esc(nameOf(a.contacts))}${a.cancelled_by === 'auto' ? ' · لم تؤكد' : a.cancelled_by === 'patient' ? ' · ألغتها المريضة' : ''}</span>`).join('')}</div>` : '');
+  }
+  // ---------- agenda: like the paper book, days under each other, one line per appointment ----------
+  function agendaView(day, appts, blocks) {
+    const days = Array.from({ length: 14 }, (_, i) => addDays(day, i));
+    return `<div class="ag">${days.map((d) => {
+      const dl = appts.filter((a) => ymdOf(a.starts_at) === d);
+      const st = dayStats(d, dl, blocks);
+      const live = dl.filter((a) => a.status !== 'cancelled');
+      const isToday = d === today();
+      if (st.closed && !live.length) return `<div class="ag-day off"><div class="ag-h"><div class="ag-date"><b>${isToday ? 'اليوم' : dayName(d)}</b><span>${esc(fShort.format(new Date(at(d, '12:00'))))}</span></div><span class="ag-closed">🌿 مغلق</span></div></div>`;
+      const rows = live.map((a) => {
+        const s = svc(a.service_id); const act = ['booked', 'confirmed', 'arrived'].includes(a.status);
+        return `<div class="ag-row st-${a.status}" data-more-a="${a.id}" style="--c:${svcColor(a.service_id)}" role="button" tabindex="0">
+          <span class="ag-t">${esc(t12(a.starts_at))}</span><i class="ag-dot"></i>
+          <span class="ag-who"><b>${esc(nameOf(a.contacts))}</b>${badges(a)}<small>${esc(s ? s.name : '')} · ${srcOf(a)}</small></span>
+          ${act && d <= today() ? `<button class="r-btn ok" data-done="${a.id}" aria-label="حضرت">✓</button>` : `<span class="pill st-${a.status}">${APPT[a.status].replace(/ [✓✅]/, '')}</span>`}</div>`;
+      }).join('');
+      const gaps = st.gaps.filter(([g0, g1]) => g1 - g0 >= 20).slice(0, 4);
+      return `<div class="ag-day ${isToday ? 'today' : ''}">
+        <div class="ag-h"><div class="ag-date"><b>${isToday ? 'اليوم' : dayName(d)}</b><span>${esc(fShort.format(new Date(at(d, '12:00'))))}</span></div>
+          <div class="ag-meta"><span class="ag-n">${live.length} موعد</span><span class="ag-bar"><i style="width:${st.fill}%"></i></span></div>
+          <button class="ag-add" data-addday="${d}" aria-label="موعد في هذا اليوم">＋</button></div>
+        ${rows || '<div class="ag-empty">لا توجد مواعيد</div>'}
+        ${gaps.length ? `<div class="ag-free">🟢 فاضي: ${gaps.map(([g0, g1]) => `<button data-free="${at(d, hmStr(g0))}">${esc(minLabel(g0))} – ${esc(minLabel(g1))}</button>`).join('')}</div>` : ''}</div>`;
+    }).join('')}</div>`;
   }
   function weekBoard(day, appts, blocks) {
     const PX = 0.9;
