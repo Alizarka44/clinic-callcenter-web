@@ -621,14 +621,54 @@
     }
     return null;
   }
+  async function syncPhonebook(silent) {
+    const plug = contactsPlugin(); if (!plug) return null;
+    const perm = await plug.checkPermissions().catch(() => ({}));
+    if (perm.contacts !== 'granted') { if (silent) return null; const r = await plug.requestPermissions(); if (r.contacts !== 'granted') throw new Error('لازم تسمحين للتطبيق بالوصول لجهات الاتصال (إعدادات الجوال > التطبيقات > مواعيد العيادة > الأذونات).'); }
+    const raw = await readDeviceContacts();
+    const items = cleanContacts(raw || []);
+    const tot = { added: 0, updated: 0, skipped: 0, total: items.length };
+    for (let i = 0; i < items.length; i += 400) {
+      const r = await api.rpc('import_contacts', { items: items.slice(i, i + 400) });
+      for (const k of ['added', 'updated', 'skipped']) tot[k] += Number((r || {})[k] || 0);
+    }
+    localStorage.setItem('pbSync', String(Date.now()));
+    return tot;
+  }
+  async function autoSyncPhonebook() {
+    if (!contactsPlugin() || localStorage.getItem('pbAuto') !== '1') return;
+    if (Date.now() - Number(localStorage.getItem('pbSync') || 0) < 12 * 3600e3) return;
+    try { const t = await syncPhonebook(true); if (t && (t.added || t.updated)) toast(`📇 أُضيفت ${t.added} مريضة جديدة من أسماء الجوال`); } catch (e) { console.error(e); }
+  }
   function importPhonebook(after) {
+    if (contactsPlugin()) {
+      // Android app: everything at once, no picking
+      return modal(`<h2>📇 استيراد كل أسماء الجوال</h2>
+        <p class="muted">التطبيق يقرأ كل الأسماء والأرقام في جوال العيادة ويضيفها للمريضات مرة وحدة. المسجلات من قبل ما تتغير أسماؤهن.</p>
+        <label class="row opt-line"><input type="checkbox" id="pb-auto" ${localStorage.getItem('pbAuto') === '0' ? '' : 'checked'}> <span>تحديث تلقائي كل يوم: أي رقم جديد يتسجل في الجوال يصير مريضة في التطبيق</span></label>
+        <div id="pb-res"></div>
+        <div class="acts"><button class="btn pri big" id="pb-go">📥 استيراد الكل الآن</button><button class="btn" data-close>إغلاق</button></div>`, (m, close) => {
+        $('#pb-go', m).onclick = () => guard(async () => {
+          const go = $('#pb-go', m); go.disabled = true; go.textContent = 'جارٍ القراءة والإضافة…';
+          localStorage.setItem('pbAuto', $('#pb-auto', m).checked ? '1' : '0');
+          const t = await syncPhonebook(false);
+          close();
+          toast(`تم ✅ ${t.total} رقم في الجوال: أُضيفت ${t.added} مريضة${t.updated ? ` وتحدّث ${t.updated} اسم` : ''}`);
+          if (after) after();
+        }).finally(() => { const go = $('#pb-go', m); if (go) { go.disabled = false; go.textContent = '📥 استيراد الكل الآن'; } });
+      });
+    }
+    return importPhonebookWeb(after);
+  }
+  function importPhonebookWeb(after) {
     const native = !!contactsPlugin() || !!(navigator.contacts && navigator.contacts.select);
     modal(`<h2>📇 استيراد المريضات من الجوال</h2>
       <p class="muted">نضيف أسماء وأرقام جهات الاتصال كمريضات، وبعدها الحجز يكون بالبحث عن الاسم فقط. المريضات المسجلات ما يتغير اسمهن.</p>
       <div class="imp-opts">
-        ${native ? `<button class="imp-opt" id="im-dev"><span class="io-ic">📱</span><b>من جهات اتصال هذا الجوال</b><small>${contactsPlugin() ? 'يطلب الإذن مرة وحدة ويقرأ كل الأسماء' : 'اختاري الأسماء من القائمة'}</small></button>` : ''}
+        ${native ? `<button class="imp-opt" id="im-dev"><span class="io-ic">📱</span><b>من جهات اتصال هذا الجوال</b><small>في الشاشة اللي تطلع اضغطي "تحديد الكل" فوق ثم "تم"</small></button>` : ''}
         <label class="imp-opt"><span class="io-ic">📄</span><b>من ملف جهات الاتصال (vcf)</b><small>من تطبيق الأسماء: الإعدادات > تصدير > ملف vcf</small><input type="file" id="im-file" accept=".vcf,text/vcard,text/x-vcard" hidden></label>
       </div>
+      <p class="tip-box">💡 الأسهل: من <b>تطبيق العيادة على الأندرويد</b> الاستيراد يكون لكل الأسماء بضغطة وحدة، ويتحدث تلقائياً كل يوم.</p>
       <div id="im-prev"></div>
       <div class="acts"><button class="btn" data-close>إغلاق</button></div>`, (m, close) => {
       let items = [];
@@ -1106,6 +1146,7 @@
     let t;
     unsub = api.subscribe(() => { clearTimeout(t); t = setTimeout(onLive, 300); });
     clearInterval(poll); poll = setInterval(onLive, api.mode === 'live' ? 15000 : 60000);
+    setTimeout(autoSyncPhonebook, 3000);
   }
   async function onLive() {
     updateNeed();
