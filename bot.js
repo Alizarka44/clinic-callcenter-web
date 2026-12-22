@@ -18,6 +18,24 @@ export function timeLabel(t) {
 }
 const hmLabel = (hm) => timeLabel(atRiyadh('2026-01-01', hm));
 const money = (n) => `${Number(n || 0).toLocaleString('en-US')} ر.س`;
+/** Price as the patient sees it: fixed, "from", or decided after the consultation. */
+export function priceText(svc) {
+  if (!svc) return '';
+  if (svc.price_mode === 'after') return 'السعر بعد الكشف';
+  if (svc.price_mode === 'from') return `يبدأ من ${money(svc.price)}`;
+  return money(svc.price);
+}
+const isAppt = (b) => b.kind !== 'block';
+/** Free times of one day, the ones next to existing appointments first (no gaps in her day). */
+export function orderCompact(slots, busy, duration, gapMin = 60) {
+  const appts = (busy || []).filter(isAppt);
+  if (!appts.length) return slots;
+  const near = (t) => appts.some((b) => {
+    const s = new Date(b.starts_at).getTime(), e = new Date(b.ends_at).getTime(), ts = t.getTime(), te = ts + duration * 60000;
+    return Math.abs(ts - e) <= gapMin * 60000 || Math.abs(s - te) <= gapMin * 60000;
+  });
+  return [...slots.filter(near), ...slots.filter((t) => !near(t))];
+}
 const cut = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 
 /** Free start times on one day for a service of `duration` minutes. */
@@ -96,7 +114,7 @@ export function createBot(store) {
     const list = await services();
     if (!list.length) return [msgText('الحجز غير متاح حالياً، يرجى التواصل لاحقاً.')];
     if (list.length === 1) return chooseDay({ service: list[0].id });
-    return [msgList('اختاري الخدمة المطلوبة:', 'الخدمات', list.map((x) => ({ id: 's:' + x.id, title: x.name, description: `${money(x.price)} · ${x.duration_min} دقيقة` })), 'الخدمات')];
+    return [msgList('اختاري الخدمة المطلوبة:', 'الخدمات', list.map((x) => ({ id: 's:' + x.id, title: x.name, description: `${priceText(x)} · ${x.duration_min} دقيقة` })), 'الخدمات')];
   }
 
   async function ctxSlots(st, fromDay, toDay) {
@@ -116,21 +134,42 @@ export function createBot(store) {
     const ahead = Number(s.days_ahead) || 14;
     const c = await ctxSlots(st, null, addDays(ymd(store.now()), ahead));
     if (!c) return chooseService();
-    if (contact) await store.saveContact({ bot_state: { service: st.service, offer: st.offer || null } });
-    const rows = [];
-    for (let i = 0; i <= ahead && rows.length < 9; i++) {
+    const smart = s.smart_fill === 'true';
+    const days = [];
+    for (let i = 0; i <= ahead; i++) {
       const day = addDays(c.first, i);
       const n = freeSlots({ day, ...c.opt }).length;
-      if (n) rows.push({ id: 'd:' + day, title: (i === 0 ? 'اليوم · ' : i === 1 ? 'بكرة · ' : '') + dayLabel(day), description: `${n} ${n > 10 ? 'وقتاً متاحاً' : n > 2 ? 'أوقات متاحة' : 'وقت متاح'}` });
+      if (!n) continue;
+      const from = atRiyadh(day, '00:00').getTime(), to = atRiyadh(addDays(day, 1), '00:00').getTime();
+      const booked = c.opt.busy.some((b) => isAppt(b) && new Date(b.starts_at).getTime() < to && new Date(b.ends_at).getTime() > from);
+      days.push({ day, i, n, booked });
     }
+    let shown = days;
+    if (smart) {
+      // fill the days she already comes in for; open one new day only when those are nearly full
+      const busyDays = days.filter((d) => d.booked);
+      const freeThere = busyDays.reduce((t, d) => t + d.n, 0);
+      const firstEmpty = days.find((d) => !d.booked);
+      shown = busyDays.slice();
+      if (firstEmpty && (freeThere < (Number(s.fill_threshold) || 6))) shown.push(firstEmpty);
+      shown.sort((a, b) => a.i - b.i);
+    }
+    const wait = s.waitlist_enabled !== 'false';
+    const rows = shown.slice(0, wait ? 9 : 10).map(({ day, i, n }) => ({ id: 'd:' + day, title: (i === 0 ? 'اليوم · ' : i === 1 ? 'بكرة · ' : '') + dayLabel(day), description: `${n} ${n > 10 ? 'وقتاً متاحاً' : n > 2 ? 'أوقات متاحة' : 'وقت متاح'}` }));
+    const before = rows.length ? rows[0].id.slice(2) : addDays(c.first, ahead + 1);
+    if (contact) await store.saveContact({ bot_state: { service: st.service, offer: st.offer || null, wait_before: before } });
+    if (wait && contact) rows.push({ id: 'w:join', title: '🔔 أبغى وقت أقرب', description: 'نبلغك أول ما يفضى وقت قبل هذي الأيام' });
     if (!rows.length) return [msgText(`للأسف لا توجد مواعيد متاحة لـ ${c.svc.name} خلال الأيام القادمة. اختاري "التحدث مع الدكتورة" من القائمة وسنتواصل معك.`)];
+    if (!shown.length) return [msgButtons(`للأسف لا توجد مواعيد متاحة لـ ${c.svc.name} خلال الأيام القادمة.`, [{ id: 'w:join', title: '🔔 بلغيني إذا فضى' }, { id: 'm:human', title: '👩‍⚕️ الدكتورة' }])];
     return [msgList(`${intro ? intro + '\n\n' : ''}${c.svc.name}\nاختاري اليوم المناسب:`, 'الأيام', rows, 'الأيام المتاحة')];
   }
 
   async function chooseTime(st, day, page, intro) {
     const c = await ctxSlots(st, day, day);
     if (!c) return chooseService();
-    const all = freeSlots({ day, ...c.opt });
+    let all = freeSlots({ day, ...c.opt });
+    const s = await store.settings();
+    if (s.smart_fill === 'true') all = orderCompact(all, c.opt.busy, c.svc.duration_min);
     if (!all.length) return chooseDay(st, null, 'هذا اليوم امتلأ، اختاري يوماً آخر.');
     const per = 9; const p = Math.max(0, page || 0);
     const slice = all.slice(p * per, p * per + per);
@@ -143,8 +182,8 @@ export function createBot(store) {
   async function confirmCard(st) {
     const svc = (await store.services()).find((x) => x.id === st.service);
     const offer = st.offer ? (await store.offers(ymd(store.now()))).find((o) => o.id === st.offer) : null;
-    const price = offer ? offer.price : svc.price;
-    return [msgButtons(`تأكيد الحجز؟\n💆‍♀️ ${svc.name}${offer ? `\n🔥 ${offer.title}` : ''}\n📅 ${dayLabel(ymd(st.slot))}\n⏰ ${timeLabel(st.slot)}\n💰 ${money(price)}`,
+    const price = offer ? money(offer.price) : priceText(svc);
+    return [msgButtons(`تأكيد الحجز؟\n💆‍♀️ ${svc.name}${offer ? `\n🔥 ${offer.title}` : ''}\n📅 ${dayLabel(ymd(st.slot))}\n⏰ ${timeLabel(st.slot)}\n💰 ${price}`,
       [{ id: 'b:yes', title: '✅ تأكيد الحجز' }, { id: 'd:' + ymd(st.slot), title: '🔄 تغيير الوقت' }])];
   }
 
@@ -157,14 +196,15 @@ export function createBot(store) {
     if (starts.getTime() < store.now().getTime()) return chooseDay(st, contact, 'هذا الوقت فات، اختاري وقتاً آخر.');
     try {
       await store.book({ contact_id: contact.id, service_id: svc.id, offer_id: offer ? offer.id : null, starts_at: starts.toISOString(),
-        ends_at: new Date(starts.getTime() + svc.duration_min * 60000).toISOString(), price: offer ? offer.price : svc.price, booked_via: 'bot', status: 'booked' });
+        ends_at: new Date(starts.getTime() + svc.duration_min * 60000).toISOString(), price: offer ? offer.price : (svc.price_mode === 'after' ? null : svc.price), booked_via: 'bot', status: 'booked' });
     } catch (e) {
       if (String(e && (e.message || e)).includes('DOUBLE_BOOKING')) return chooseTime(st, ymd(starts), 0, 'عذراً، هذا الوقت انحجز قبل لحظات 🙏');
       throw e;
     }
     await store.saveContact({ bot_state: null });
+    if (store.waitDone) await store.waitDone(contact.id);
     const loc = s.location_url ? `\n📍 الموقع: ${s.location_url}` : '';
-    return [msgText(`تم حجز موعدك ✅\n💆‍♀️ ${svc.name}\n📅 ${dayLabel(ymd(starts))}\n⏰ ${timeLabel(starts)}\n💰 ${money(offer ? offer.price : svc.price)}${loc}\n\nنرسل لك تذكيراً قبل الموعد بيوم. للإلغاء اكتبي: إلغاء`)];
+    return [msgText(`تم حجز موعدك ✅\n💆‍♀️ ${svc.name}\n📅 ${dayLabel(ymd(starts))}\n⏰ ${timeLabel(starts)}\n💰 ${offer ? money(offer.price) : priceText(svc)}${loc}\n\nنرسل لك تذكيراً قبل الموعد بيوم. للإلغاء اكتبي: إلغاء`)];
   }
 
   async function mine(contact) {
@@ -174,6 +214,21 @@ export function createBot(store) {
     const lines = list.map((a) => `• ${(svcs.find((x) => x.id === a.service_id) || {}).name || 'موعد'}: ${dayLabel(ymd(a.starts_at))} الساعة ${timeLabel(a.starts_at)}`).join('\n');
     const btns = list.slice(0, 3).map((a) => { const [, m, d] = ymd(a.starts_at).split('-').map(Number); return { id: 'c:' + a.id, title: `إلغاء ${d}/${m} ${timeLabel(a.starts_at).replace(' ', '')}` }; });
     return [msgButtons(`مواعيدك القادمة:\n${lines}\n\nلإلغاء موعد اضغطي عليه:`, btns)];
+  }
+
+  async function blocked(contact) {
+    const s = await store.settings();
+    const max = Number(s.max_strikes ?? 2);
+    return contact.booking_blocked || (max > 0 && Number(contact.strikes || 0) >= max);
+  }
+  function blockedReply() {
+    return [msgText('للحجز تواصلي مع الدكتورة مباشرة 🌸 تم تحويل رسالتك لها وبترد عليك بأقرب وقت.')];
+  }
+
+  /** Used by the server when a time frees up for a patient on the waiting list. */
+  async function offerTimes(contact, serviceId, day, intro) {
+    await store.saveContact({ bot_state: { service: serviceId } });
+    return chooseTime({ service: serviceId }, day, 0, intro);
   }
 
   async function handle(contact, input) {
@@ -204,6 +259,26 @@ export function createBot(store) {
       return chooseDay({ service: offer.service_id, offer: offer.id }, contact, `🔥 ${offer.title}\n${offer.details ? offer.details + '\n' : ''}💰 ${money(offer.price)}${offer.old_price ? ` بدل ${money(offer.old_price)}` : ''}`);
     }
 
+    // booking is closed for patients with too many late cancellations / no-shows
+    if (/^(m:book|s:|d:|t:|b:yes|w:)/.test(id) && await blocked(contact)) {
+      await store.saveContact({ needs_reply: true, bot_state: null });
+      return blockedReply();
+    }
+
+    // waiting list
+    if (id === 'w:join') {
+      if (!st.service || !store.waitJoin) return chooseService();
+      const before = st.wait_before || addDays(ymd(store.now()), 15);
+      await store.waitJoin(st.service, before);
+      await store.saveContact({ bot_state: null });
+      return [msgButtons(`تم ✅ أول ما يفضى وقت قبل ${dayLabel(before)} نرسل لك رسالة وتختارين الوقت.`, [{ id: 'm:menu', title: '↩️ القائمة' }])];
+    }
+    if (id.startsWith('w:')) {
+      const e = store.waitEntry ? await store.waitEntry(id.slice(2), contact.id) : null;
+      if (!e) return chooseService();
+      return offerTimes(contact, e.service_id, e.offered_day, '🔔 هذي الأوقات الفاضية:');
+    }
+
     // list / button replies of our own messages
     if (id === 'm:menu') return menu();
     if (id === 'm:book') return chooseService();
@@ -223,7 +298,8 @@ export function createBot(store) {
     if (id === 'b:yes') return book(contact, st);
     if (id === 'm:prices') {
       const list = await services();
-      return [msgButtons(`💰 الأسعار:\n${list.map((x) => `• ${x.name}: ${money(x.price)}`).join('\n')}`, [{ id: 'm:book', title: '📅 حجز موعد' }, { id: 'm:menu', title: '↩️ القائمة' }])];
+      const fee = s.consult_fee ? `\n\n🩺 الكشفية: ${money(s.consult_fee)}${s.consult_note ? `\n${s.consult_note}` : ''}` : '';
+      return [msgButtons(`💰 الأسعار:\n${list.map((x) => `• ${x.name}: ${priceText(x)}`).join('\n')}${fee}\n\nالخصومات تكون عن طريق العروض 🔥`, [{ id: 'm:book', title: '📅 حجز موعد' }, { id: 'm:menu', title: '↩️ القائمة' }])];
     }
     if (id === 'm:info') {
       const hours = await store.workHours();
@@ -253,5 +329,5 @@ export function createBot(store) {
     return menu();
   }
 
-  return { handle };
+  return { handle, offerTimes };
 }

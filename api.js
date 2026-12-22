@@ -95,7 +95,7 @@
 
   // ------------------------------------------------------------------ Demo (browser only)
   function DemoApi() {
-    const KEY = 'clinic-demo-v3';
+    const KEY = 'clinic-demo-v4';
     const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id' + Math.random().toString(36).slice(2) + Date.now());
     const now = () => new Date().toISOString();
     const OFF = 3 * 3600000;
@@ -105,28 +105,28 @@
     let db = null;
     const listeners = new Set();
     const TABLES = ['staff', 'doctors', 'services', 'quick_replies', 'channel_links', 'settings', 'contacts', 'messages', 'appointments',
-                    'followups', 'calls', 'work_hours', 'blocks', 'offers', 'broadcasts'];
+                    'followups', 'calls', 'work_hours', 'blocks', 'offers', 'broadcasts', 'waitlist'];
 
     function seed() {
       const d = Object.fromEntries(TABLES.map((t) => [t, []]));
       db = d;
       d.staff.push({ id: 'demo-admin', name: 'د. نورة', role: 'admin', active: true, created_at: now() });
       d.doctors.push({ id: uid(), name: 'د. نورة', title: 'استشارية جلدية', color: '#0f766e', active: true });
-      [['استشارة جلدية', 'استشارات', 30, 200, null, null],
+      [['كشفية', 'استشارات', 10, 150, null, null],
        ['ليزر إزالة الشعر', 'ليزر', 45, 500, 30, 'تجنبي الشمس 48 ساعة، استخدمي واقي SPF50، لا تستخدمي مقشرات أسبوعاً.'],
        ['هيدرافيشل', 'نضارة', 60, 450, 30, 'تجنبي المكياج 12 ساعة واشربي ماء كافياً.'],
        ['تقشير كيميائي', 'نضارة', 45, 400, 21, 'لا تقشري الجلد بيدك، واقي شمس يومياً، مرطب لطيف فقط.'],
        ['بوتوكس', 'حقن', 30, 1200, 120, 'لا تستلقي 4 ساعات، لا رياضة ولا مساج للمنطقة 24 ساعة.'],
        ['فيلر', 'حقن', 45, 1500, 180, 'تجنبي الحرارة العالية والرياضة 48 ساعة.'],
        ['علاج حب الشباب', 'علاج', 30, 300, 14, null]].forEach(([name, category, duration_min, price, followup_days, aftercare]) =>
-        d.services.push({ id: uid(), name, category, duration_min, price, followup_days, aftercare, active: true }));
+        d.services.push({ id: uid(), name, category, duration_min, price, followup_days, aftercare, active: true, price_mode: { 'ليزر إزالة الشعر': 'from', 'فيلر': 'after' }[name] || 'fixed' }));
       [['ترحيب', 'أهلاً {الاسم} 🌸 كيف أقدر أساعدك؟'], ['تحويل للحجز', 'تقدرين تحجزين موعدك مباشرة: اكتبي "حجز" واختاري الوقت المناسب 🌸'],
        ['بعد الجلسة', 'الحمد لله على السلامة {الاسم}، إذا لاحظتي أي احمرار زائد تواصلي معي.']]
         .forEach(([title, body], i) => d.quick_replies.push({ id: uid(), title, body, sort: i }));
       [['instagram', 'انستغرام', '#انستا'], ['snapchat', 'سناب شات', '#سناب'], ['tiktok', 'تيك توك', '#تيك'], ['google', 'قوقل ماب', '#قوقل']]
         .forEach(([source, label, keyword]) => d.channel_links.push({ id: uid(), source, label, keyword, prefill: `مرحباً، أرغب بحجز موعد ${keyword}` }));
       Object.entries({ clinic_name: 'عيادة د. نورة للجلدية', wa_number: '966500000000', address: 'الرياض – حي الياسمين', location_url: 'https://maps.google.com/?q=clinic',
-        welcome: 'أهلاً بك في عيادة د. نورة للجلدية 🌸 كيف نقدر نخدمك؟', slot_step: '30', lead_minutes: '60', days_ahead: '14', bot_enabled: 'true',
+        welcome: 'أهلاً بك في عيادة د. نورة للجلدية 🌸 كيف نقدر نخدمك؟', slot_step: '10', lead_minutes: '60', days_ahead: '14', bot_enabled: 'true', consult_fee: '150', consult_note: 'تنخصم من سعر الجلسة إذا سويتيها بنفس اليوم', smart_fill: 'true', fill_threshold: '6', waitlist_enabled: 'true', release_hours: '3', late_cancel_hours: '2', max_strikes: '2',
         reminder_template: 'appointment_reminder', reminder_lang: 'ar', offer_template: 'clinic_offer', followup_template: 'follow_up' })
         .forEach(([key, value]) => d.settings.push({ key, value }));
       for (let dow = 0; dow < 7; dow++) d.work_hours.push({ dow, active: dow !== 5, open1: '16:00', close1: '22:00', open2: null, close2: null });
@@ -138,7 +138,7 @@
       const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
       const mk = (phone, name, wa_name, source, extra = {}) => {
         const c = { id: uid(), phone, name, wa_name, gender: 'f', source, stage: 'new', interest: null, assigned_to: null, notes: null, file_no: null,
-          last_message_at: null, last_inbound_at: null, last_preview: null, unread: 0, needs_reply: false, bot_state: null, opt_out: false, created_at: ago(60 * 24 * 40), ...extra };
+          last_message_at: null, last_inbound_at: null, last_preview: null, unread: 0, needs_reply: false, bot_state: null, opt_out: false, strikes: 0, booking_blocked: false, created_at: ago(60 * 24 * 40), ...extra };
         d.contacts.push(c); return c;
       };
       const appt = (c, svc, day, hm, status, via, extra = {}) => d.appointments.push({ id: uid(), contact_id: c.id, doctor_id: d.doctors[0].id, service_id: svc.id, offer_id: null,
@@ -147,7 +147,7 @@
       const c1 = mk('966551234567', 'ريم العتيبي', 'Reem', 'snapchat');
       const c2 = mk('966562345678', 'نوف القحطاني', 'Nouf', 'instagram');
       const c3 = mk('966533456789', 'سارة', 'Sara M', 'tiktok');
-      const c4 = mk('966544567890', 'أم خالد', null, 'whatsapp');
+      const c4 = mk('966544567890', 'أم خالد', null, 'whatsapp', { strikes: 1 });
       const c5 = mk('966509876543', 'منيرة', 'منيرة', 'google');
       appt(c1, laser, today, '16:00', 'confirmed', 'bot');
       appt(c2, hydra, today, '17:00', 'booked', 'bot', { offer_id: d.offers[1].id, price: 349 });
@@ -199,6 +199,17 @@
         if (s && s.followup_days) db.followups.push({ id: uid(), contact_id: a.contact_id, appointment_id: a.id, due_date: addDays(riyadhDate(a.starts_at), s.followup_days), reason: 'موعد الجلسة التالية: ' + s.name, done: false, done_at: null, result: null, created_at: now() });
       }
       if (a.status === 'no_show' && (!old || old.status !== 'no_show') && c) c.stage = 'no_show';
+      // strikes (same rules as the database trigger)
+      if (old && c && old.status !== a.status) {
+        const st = Object.fromEntries(db.settings.map((r) => [r.key, r.value]));
+        if (a.status === 'cancelled') a.cancelled_at = a.cancelled_at || now();
+        if (a.status === 'no_show') c.strikes = (c.strikes || 0) + 1;
+        else if (a.status === 'cancelled' && a.cancelled_by === 'patient') {
+          const late = new Date(a.starts_at).getTime() - Date.now() < Number(st.late_cancel_hours || 2) * 3600000;
+          const before = db.appointments.filter((x) => x.contact_id === a.contact_id && x.id !== a.id && x.status === 'cancelled' && x.cancelled_by === 'patient' && x.cancelled_at > new Date(Date.now() - 60 * 864e5).toISOString()).length;
+          if (late || before >= 1) c.strikes = (c.strikes || 0) + 1;
+        } else if (old.status === 'no_show') c.strikes = Math.max(0, (c.strikes || 0) - 1);
+      }
     }
     function insertAppt(a) {
       const row = { id: uid(), status: 'booked', price: null, notes: null, reminder_sent_at: null, offer_id: null, booked_via: 'manual', doctor_id: (db.doctors[0] || {}).id || null, created_by: null, created_at: now(), ...a };
@@ -240,14 +251,20 @@
         services: async () => db.services.filter((s) => s.active),
         offers: async (day) => db.offers.filter((o) => o.active && o.ends_on >= day),
         workHours: async () => db.work_hours,
-        busy: async (f, t) => [...db.appointments.filter(live), ...db.blocks].filter((a) => a.starts_at < t && a.ends_at > f),
+        busy: async (f, t) => [...db.appointments.filter(live).map((a) => ({ ...a, kind: 'appt' })), ...db.blocks.map((b) => ({ ...b, kind: 'block' }))].filter((a) => a.starts_at < t && a.ends_at > f),
         saveContact: async (p) => { Object.assign(contact, p); Object.assign(db.contacts.find((c) => c.id === contact.id), p); },
         upcoming: async (cid, n) => db.appointments.filter((a) => a.contact_id === cid && ['booked', 'confirmed'].includes(a.status) && a.starts_at > n).sort((a, b) => (a.starts_at < b.starts_at ? -1 : 1)),
         book: async (a) => { insertAppt({ ...a, starts_at: new Date(a.starts_at).toISOString(), ends_at: new Date(a.ends_at).toISOString() }); },
         setApptStatus: async (id, status, cid) => {
           const a = db.appointments.find((x) => x.id === id && x.contact_id === cid && ['booked', 'confirmed'].includes(x.status));
-          if (!a) return false; const old = { ...a }; a.status = status; apptEffects(a, old); return true;
+          if (!a) return false; const old = { ...a }; a.status = status; if (status === 'cancelled') a.cancelled_by = 'patient'; apptEffects(a, old); return true;
         },
+        waitJoin: async (service_id, before_day) => {
+          db.waitlist.filter((w) => w.contact_id === contact.id && w.status === 'waiting').forEach((w) => (w.status = 'done'));
+          db.waitlist.push({ id: uid(), contact_id: contact.id, service_id, before_day, status: 'waiting', offered_day: null, offered_at: null, created_at: now() });
+        },
+        waitEntry: async (id, cid) => db.waitlist.find((w) => w.id === id && w.contact_id === cid && w.offered_day) || null,
+        waitDone: async (cid) => db.waitlist.filter((w) => w.contact_id === cid && w.status !== 'done').forEach((w) => (w.status = 'done')),
       };
     }
 

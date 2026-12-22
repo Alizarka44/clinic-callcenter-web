@@ -188,44 +188,140 @@
 
   // ================================================================== TODAY (the appointment book)
   async function pageToday(el) {
+    const view = S.view || 'board';
     const day = S.day;
-    const list = await api.rows('appointments', { select: '*, contacts(id,name,wa_name,phone,last_inbound_at)', gte: { starts_at: dayStart(day) }, lt: { starts_at: dayStart(addDays(day, 1)) }, order: ['starts_at'] });
-    const liveA = list.filter((a) => a.status !== 'cancelled');
-    const income = liveA.filter((a) => a.status !== 'no_show').reduce((s, a) => s + Number(a.price || 0), 0);
+    const week = view === 'week';
+    const from = week ? day : day, to = week ? addDays(day, 7) : addDays(day, 1);
+    const [list, blocks, waiting] = await Promise.all([
+      api.rows('appointments', { select: '*, contacts(id,name,wa_name,phone,last_inbound_at,strikes)', gte: { starts_at: dayStart(from) }, lt: { starts_at: dayStart(to) }, order: ['starts_at'] }),
+      api.rows('blocks', { lt: { starts_at: dayStart(to) }, gt: { ends_at: dayStart(from) } }),
+      api.rows('waitlist', { select: 'id', eq: { status: 'waiting' } }).catch(() => []),
+    ]);
+    const dayList = list.filter((a) => ymdOf(a.starts_at) === day);
+    const liveA = dayList.filter((a) => a.status !== 'cancelled');
+    const income = liveA.filter((a) => a.status !== 'no_show').reduce((t, a) => t + Number(a.price || 0), 0);
     const viaBot = liveA.filter((a) => a.booked_via === 'bot').length;
-    const free = await freeTimes(day, 30).catch(() => []);
+    const free = week ? [] : await freeTimes(day, Number(S.settings.slot_step) || 30).catch(() => []);
     const strip = Array.from({ length: 8 }, (_, i) => addDays(today(), i - 1));
     const h = S.hours.find((x) => x.dow === dowOf(day));
     const closed = !h || !h.active;
+    const waitN = waiting.length;
     el.innerHTML = `
       <div class="day-strip">${strip.map((d) => `<button data-day="${d}" class="${d === day ? 'on' : ''}"><b>${dayName(d)}</b><span>${esc(fShort.format(new Date(at(d, '12:00'))))}</span></button>`).join('')}
         <input type="date" class="in" id="td-date" value="${day}" aria-label="اختيار يوم"></div>
       <div class="today-h">
-        <div><h1>${esc(fDate.format(new Date(at(day, '12:00'))))}</h1>
-          <div class="muted">${closed ? '🚪 العيادة مغلقة في هذا اليوم' : `${liveA.length} موعد${viaBot ? ` · ${viaBot} حجزن من الواتساب تلقائياً` : ''}${income ? ` · ${money(income)}` : ''}`}</div></div>
+        <div><h1>${week ? `أسبوع ${esc(fShort.format(new Date(at(day, '12:00'))))} – ${esc(fShort.format(new Date(at(addDays(day, 6), '12:00'))))}` : esc(fDate.format(new Date(at(day, '12:00'))))}</h1>
+          <div class="muted">${week ? `${list.filter((a) => a.status !== 'cancelled').length} موعد هذا الأسبوع` : closed ? '🚪 العيادة مغلقة في هذا اليوم' : `${liveA.length} موعد${viaBot ? ` · ${viaBot} حجزن من الواتساب تلقائياً` : ''}${income ? ` · ${money(income)}` : ''}`}${waitN ? ` · 🔔 ${waitN} بانتظار وقت أقرب` : ''}</div></div>
         <button class="btn pri big" id="td-add">＋ موعد</button>
       </div>
-      ${list.length ? `<div class="book">${list.map((a) => {
-        const s = svc(a.service_id); const c = a.contacts || {};
-        return `<div class="slot st-${a.status}" data-id="${a.id}">
-          <div class="tm">${esc(t12(a.starts_at))}</div>
-          <div class="who"><b>${esc(nameOf(c))}</b>
-            <div class="muted">${esc(s ? s.name : '')}${a.price != null ? ' · ' + money(a.price) : ''}${a.offer_id ? ' · 🔥 عرض' : ''} · ${a.booked_via === 'bot' ? '🤖 واتساب' : '✍️ يدوي'}${a.status === 'confirmed' ? ' · أكّدت الحضور' : ''}</div>
-            ${a.notes ? `<div class="muted">📝 ${esc(a.notes)}</div>` : ''}</div>
-          <div class="st">${['done', 'no_show', 'cancelled'].includes(a.status) ? `<span class="chip st-${a.status}">${APPT[a.status]}</span>`
-            : `<button class="btn sm ok" data-done="${a.id}">✅ حضرت</button><button class="btn sm" data-noshow="${a.id}">ما حضرت</button>`}
-            <button class="icon-btn" data-more-a="${a.id}" aria-label="خيارات">⋯</button></div>
-        </div>`; }).join('')}</div>` : `<div class="empty">${closed ? 'يوم إجازة 🌿' : 'لا توجد مواعيد في هذا اليوم'}</div>`}
-      ${!closed && free.length ? `<div class="card free"><b>أوقات فاضية (${free.length})</b><div class="chips">${free.slice(0, 24).map((t) => `<button class="chip" data-free="${t.toISOString()}">${esc(t12(t))}</button>`).join('')}</div>
-        <div class="muted">المريضات يشوفن هذي الأوقات في الواتساب ويحجزن لحالهن. اضغطي على وقت لحجزه يدوياً.</div></div>` : ''}`;
+      <div class="tabs view-tabs" id="td-view">${[['board', '🟩 لوحة اليوم'], ['week', '🗓️ الأسبوع'], ['list', '☰ قائمة']].map(([k, l]) => `<button data-v="${k}" class="${view === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div id="td-body"></div>
+      ${!week && view === 'list' && !closed && free.length ? `<div class="card free"><b>أوقات فاضية (${free.length})</b><div class="chips">${free.slice(0, 36).map((t) => `<button class="chip" data-free="${t.toISOString()}">${esc(t12(t))}</button>`).join('')}</div>
+        <div class="muted">المريضات يشوفن هذي الأوقات في الواتساب ويحجزن لحالهن. اضغطي على وقت لحجزه يدوياً.</div></div>` : ''}
+      ${!week ? `<div class="legend"><span class="lg st-booked">محجوز</span><span class="lg st-confirmed">أكّدت</span><span class="lg st-done">حضرت</span><span class="lg st-no_show">ما حضرت</span><span class="lg gap">فاضي</span><span class="lg blk">مغلق</span></div>` : ''}`;
+    const body = $('#td-body', el);
+    if (view === 'list') body.innerHTML = listView(dayList, closed);
+    else if (view === 'week') body.innerHTML = weekBoard(day, list, blocks);
+    else body.innerHTML = closed && !dayList.length ? `<div class="empty">يوم إجازة 🌿</div>` : dayBoard(day, dayList, blocks);
     const go = (d) => { S.day = d; pageToday(el); };
-    $$('[data-day]', el).forEach((b) => (b.onclick = () => go(b.dataset.day)));
+    $$('[data-day]', el).forEach((b) => (b.onclick = () => { if (week) S.view = 'board'; go(b.dataset.day); }));
+    $$('[data-wday]', el).forEach((b) => (b.onclick = () => { S.view = 'board'; go(b.dataset.wday); }));
+    $$('#td-view button', el).forEach((b) => (b.onclick = () => { S.view = b.dataset.v; pageToday(el); }));
     $('#td-date', el).onchange = (e) => e.target.value && go(e.target.value);
     $('#td-add', el).onclick = () => addAppt({ day });
-    $$('[data-free]', el).forEach((b) => (b.onclick = () => addAppt({ day, time: b.dataset.free })));
-    $$('[data-done]', el).forEach((b) => (b.onclick = () => setStatus(list.find((a) => a.id === b.dataset.done), 'done')));
-    $$('[data-noshow]', el).forEach((b) => (b.onclick = () => setStatus(list.find((a) => a.id === b.dataset.noshow), 'no_show')));
+    $$('[data-free]', el).forEach((b) => (b.onclick = () => addAppt({ day: ymdOf(b.dataset.free), time: b.dataset.free })));
+    $$('[data-done]', el).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); setStatus(list.find((a) => a.id === b.dataset.done), 'done'); }));
+    $$('[data-noshow]', el).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); setStatus(list.find((a) => a.id === b.dataset.noshow), 'no_show'); }));
     $$('[data-more-a]', el).forEach((b) => (b.onclick = () => apptMenu(list.find((a) => a.id === b.dataset.moreA))));
+  }
+
+  const priceOf = (a) => (a.price == null ? 'السعر بعد الكشف' : money(a.price));
+  const badges = (a) => {
+    const c = a.contacts || {};
+    return `${Number(c.strikes) ? ` <span class="strike" title="إنذارات">⚠️${c.strikes}</span>` : ''}${a.status === 'booked' && a.reminder_sent_at ? ' <span class="unconf">لم تؤكد</span>' : ''}`;
+  };
+  function listView(list, closed) {
+    if (!list.length) return `<div class="empty">${closed ? 'يوم إجازة 🌿' : 'لا توجد مواعيد في هذا اليوم'}</div>`;
+    return `<div class="book">${list.map((a) => {
+      const s = svc(a.service_id); const c = a.contacts || {};
+      return `<div class="slot st-${a.status}" data-id="${a.id}">
+        <div class="tm">${esc(t12(a.starts_at))}</div>
+        <div class="who"><b>${esc(nameOf(c))}</b>${badges(a)}
+          <div class="muted">${esc(s ? s.name : '')} · ${priceOf(a)}${a.offer_id ? ' · 🔥 عرض' : ''} · ${a.booked_via === 'bot' ? '🤖 واتساب' : '✍️ يدوي'}${a.status === 'confirmed' ? ' · أكّدت الحضور' : ''}</div>
+          ${a.notes ? `<div class="muted">📝 ${esc(a.notes)}</div>` : ''}</div>
+        <div class="st">${['done', 'no_show', 'cancelled'].includes(a.status) ? `<span class="chip st-${a.status}">${APPT[a.status]}</span>`
+          : `<button class="btn sm ok" data-done="${a.id}">✅ حضرت</button><button class="btn sm" data-noshow="${a.id}">ما حضرت</button>`}
+          <button class="icon-btn" data-more-a="${a.id}" aria-label="خيارات">⋯</button></div>
+      </div>`; }).join('')}</div>`;
+  }
+
+  // ---------- visual board: the day as a coloured timeline ----------
+  const minsOf = (iso) => { const [hh, mm] = hmOf(iso).split(':').map(Number); return hh * 60 + mm; };
+  const hmMin = (hm) => { const [hh, mm] = String(hm).split(':').map(Number); return hh * 60 + mm; };
+  const minLabel = (m) => t12(at(today(), `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`));
+  function dayRange(day, appts) {
+    const h = S.hours.find((x) => x.dow === dowOf(day));
+    const shifts = h && h.active ? [[h.open1, h.close1], [h.open2, h.close2]].filter(([o, c]) => o && c).map(([o, c]) => [hmMin(o), hmMin(c)]) : [];
+    let lo = Math.min(...shifts.map((x) => x[0]), ...appts.map((a) => minsOf(a.starts_at)), 24 * 60);
+    let hi = Math.max(...shifts.map((x) => x[1]), ...appts.map((a) => minsOf(a.ends_at) || 24 * 60), 0);
+    if (lo >= hi) { lo = 16 * 60; hi = 22 * 60; }
+    return { shifts, lo: Math.floor(lo / 60) * 60, hi: Math.ceil(hi / 60) * 60 };
+  }
+  function dayBoard(day, appts, blocks) {
+    const PX = 2.2; // pixels per minute
+    const live = appts.filter((a) => a.status !== 'cancelled');
+    const { shifts, lo, hi } = dayRange(day, live);
+    const step = Number(S.settings.slot_step) || 30;
+    const dFrom = new Date(dayStart(day)).getTime(), dTo = new Date(dayStart(addDays(day, 1))).getTime();
+    const clip = (iso, edge) => { const t = new Date(iso).getTime(); return t <= dFrom ? 0 : t >= dTo ? 24 * 60 : minsOf(iso); };
+    const blk = blocks.map((b) => [clip(b.starts_at), clip(b.ends_at, true)]);
+    const busy = [...live.filter((a) => a.status !== 'no_show').map((a) => [minsOf(a.starts_at), minsOf(a.ends_at)]), ...blk].sort((a, b) => a[0] - b[0]);
+    // free gaps inside opening hours, not in the past
+    const nowMin = day === today() ? minsOf(new Date().toISOString()) : day < today() ? 24 * 60 : 0;
+    const gaps = [];
+    for (const [o, c] of shifts) {
+      let t = Math.max(o, nowMin);
+      for (const [bs, be] of busy) { if (be <= t || bs >= c) continue; if (bs - t >= step) gaps.push([t, bs]); t = Math.max(t, be); }
+      if (c - t >= step) gaps.push([t, c]);
+    }
+    const y = (m) => (m - lo) * PX;
+    let html = `<div class="tl" style="height:${(hi - lo) * PX}px">`;
+    for (let m = lo; m <= hi; m += 60) html += `<div class="tl-h" style="top:${y(m)}px"><span>${esc(minLabel(m))}</span></div>`;
+    // closed parts of the day
+    let t = lo;
+    for (const [o, c] of shifts) { if (o > t) html += `<div class="tl-off" style="top:${y(t)}px;height:${(o - t) * PX}px"></div>`; t = Math.max(t, c); }
+    if (hi > t) html += `<div class="tl-off" style="top:${y(t)}px;height:${(hi - t) * PX}px"></div>`;
+    for (const [bs, be] of blk) html += `<div class="tl-blk" style="top:${y(Math.max(bs, lo))}px;height:${(Math.min(be, hi) - Math.max(bs, lo)) * PX}px">🌿 مغلق</div>`;
+    for (const [gs, ge] of gaps) html += `<button class="tl-gap" data-free="${at(day, `${String(Math.floor(gs / 60)).padStart(2, '0')}:${String(gs % 60).padStart(2, '0')}`)}" style="top:${y(gs)}px;height:${Math.max((ge - gs) * PX - 2, 14)}px">＋ فاضي ${esc(minLabel(gs))} – ${esc(minLabel(ge))} <small>(${ge - gs} د)</small></button>`;
+    for (const a of appts.filter((x) => x.status !== 'cancelled')) {
+      const s = svc(a.service_id); const sm = minsOf(a.starts_at), em = minsOf(a.ends_at) || 24 * 60; const hgt = Math.max((em - sm) * PX - 2, 18);
+      html += `<div class="tl-a st-${a.status} ${hgt < 34 ? 'thin' : ''}" data-more-a="${a.id}" style="top:${y(sm)}px;height:${hgt}px" role="button" tabindex="0">
+        <b>${esc(t12(a.starts_at))}</b> ${esc(nameOf(a.contacts))}${badges(a)} <span class="muted">· ${esc(s ? s.name : '')} · ${a.booked_via === 'bot' ? '🤖' : '✍️'}</span>
+        ${['booked', 'confirmed', 'arrived'].includes(a.status) && hgt >= 34 ? `<span class="tl-act"><button class="btn sm ok" data-done="${a.id}">✅</button><button class="btn sm" data-noshow="${a.id}">✖</button></span>` : ''}</div>`;
+    }
+    const cancelled = appts.filter((x) => x.status === 'cancelled');
+    return html + '</div>' + (cancelled.length ? `<div class="muted" style="margin-top:8px">ملغية اليوم: ${cancelled.map((a) => `${esc(t12(a.starts_at))} ${esc(nameOf(a.contacts))}${a.cancelled_by === 'auto' ? ' (لم تؤكد)' : ''}`).join('، ')}</div>` : '');
+  }
+  function weekBoard(day, appts, blocks) {
+    const PX = 0.9;
+    const days = Array.from({ length: 7 }, (_, i) => addDays(day, i));
+    let lo = 24 * 60, hi = 0;
+    days.forEach((d) => { const r = dayRange(d, appts.filter((a) => ymdOf(a.starts_at) === d)); lo = Math.min(lo, r.lo); hi = Math.max(hi, r.hi); });
+    const y = (m) => (m - lo) * PX;
+    const cols = days.map((d) => {
+      const dl = appts.filter((a) => ymdOf(a.starts_at) === d && a.status !== 'cancelled');
+      const { shifts } = dayRange(d, dl);
+      const off = !shifts.length || blocks.some((b) => b.starts_at <= dayStart(d) && b.ends_at >= dayStart(addDays(d, 1)));
+      let inner = '';
+      let t = lo;
+      for (const [o, c] of shifts) { if (o > t) inner += `<div class="tl-off" style="top:${y(t)}px;height:${(o - t) * PX}px"></div>`; t = Math.max(t, c); }
+      if (hi > t) inner += `<div class="tl-off" style="top:${y(t)}px;height:${(hi - t) * PX}px"></div>`;
+      for (const a of dl) { const sm = minsOf(a.starts_at), em = minsOf(a.ends_at) || 24 * 60; inner += `<div class="wk-a st-${a.status}" data-more-a="${a.id}" title="${esc(t12(a.starts_at) + ' ' + nameOf(a.contacts))}" style="top:${y(sm)}px;height:${Math.max((em - sm) * PX - 1, 8)}px">${esc(nameOf(a.contacts).split(' ')[0])}</div>`; }
+      const n = dl.length;
+      return `<div class="wk-col ${off ? 'off' : ''} ${d === today() ? 'today' : ''}"><button class="wk-h" data-wday="${d}"><b>${dayName(d)}</b><span>${esc(fShort.format(new Date(at(d, '12:00'))))}</span><span class="wk-n ${n ? '' : 'zero'}">${off ? 'مغلق' : n + ' موعد'}</span></button>
+        <div class="wk-body" style="height:${(hi - lo) * PX}px">${inner}</div></div>`;
+    }).join('');
+    return `<div class="wk">${cols}</div><p class="muted">اضغطي على يوم لفتح لوحته. الأيام الخفيفة تبان بسرعة، وتقدرين تقفلينها من الإعدادات (إجازة).</p>`;
   }
   async function setStatus(a, status) {
     await guard(async () => {
@@ -245,6 +341,7 @@
     modal(`<h2>${esc(nameOf(c))}</h2>
       <p class="muted">${esc(fDate.format(new Date(a.starts_at)))} · ${esc(t12(a.starts_at))}<br>${esc((svc(a.service_id) || {}).name || '')} · <span class="ltr">${esc(phoneShow(c.phone))}</span></p>
       <div class="menu-list">
+        ${['booked', 'confirmed', 'arrived'].includes(a.status) ? '<div class="row"><button class="btn ok grow" data-a="done">✅ حضرت</button><button class="btn grow" data-a="noshow">ما حضرت</button></div>' : ''}
         <button class="btn" data-a="chat">💬 فتح المحادثة</button>
         <a class="btn" href="tel:+${esc(c.phone)}">📞 اتصال</a>
         <button class="btn" data-a="move">🕐 تغيير الوقت</button>
@@ -253,6 +350,8 @@
       </div><div class="acts"><button class="btn" data-close>إغلاق</button></div>`,
     (m, close) => {
       $('[data-a="chat"]', m).onclick = () => { close(); location.hash = 'inbox/' + a.contact_id; };
+      const db_ = $('[data-a="done"]', m); if (db_) db_.onclick = () => { close(); setStatus(a, 'done'); };
+      const nb_ = $('[data-a="noshow"]', m); if (nb_) nb_.onclick = () => { close(); setStatus(a, 'no_show'); };
       $('[data-a="patient"]', m).onclick = () => { close(); location.hash = 'patient/' + a.contact_id; };
       $('[data-a="move"]', m).onclick = () => { close(); addAppt({ appt: a, contact: c, day: ymdOf(a.starts_at) }); };
       const cb = $('[data-a="cancel"]', m);
@@ -260,13 +359,13 @@
         close();
         if (!(await ask('إلغاء الموعد', `إلغاء موعد ${esc(nameOf(c))}؟ الوقت يرجع متاحاً للحجز.`, 'إلغاء الموعد'))) return;
         await guard(async () => {
-          await api.update('appointments', a.id, { status: 'cancelled' });
+          await api.update('appointments', a.id, { status: 'cancelled', cancelled_by: 'doctor' });
           if (windowOpen(c)) await api.fn('wa-send', { contact_id: a.contact_id, text: `نعتذر منك ${nameOf(c)} 🌸 تم إلغاء موعدك ${fDate.format(new Date(a.starts_at))} الساعة ${t12(a.starts_at)}. اكتبي "حجز" لاختيار وقت آخر.` }).catch(() => {});
           render();
         }, 'تم إلغاء الموعد');
       };
       const rb = $('[data-a="booked"]', m);
-      if (rb) rb.onclick = () => guard(async () => { await api.update('appointments', a.id, { status: 'booked' }); close(); render(); });
+      if (rb) rb.onclick = () => guard(async () => { await api.update('appointments', a.id, { status: 'booked', cancelled_by: null, cancelled_at: null }); close(); render(); });
     });
   }
 
@@ -321,7 +420,7 @@
         }
         const starts = new Date(picked).toISOString(), ends = new Date(new Date(picked).getTime() + s.duration_min * 60000).toISOString();
         if (appt) await api.update('appointments', appt.id, { service_id: s.id, starts_at: starts, ends_at: ends, price: appt.price ?? s.price });
-        else await api.insert('appointments', { contact_id: c.id, service_id: s.id, starts_at: starts, ends_at: ends, price: s.price, booked_via: 'manual', created_by: S.me.id });
+        else await api.insert('appointments', { contact_id: c.id, service_id: s.id, starts_at: starts, ends_at: ends, price: s.price_mode === 'after' ? null : s.price, booked_via: 'manual', created_by: S.me.id });
         close();
         toast(appt ? 'تم تغيير الوقت' : 'تم الحجز ✅');
         const notify = appt || ($('#ad-wa', m) && $('#ad-wa', m).checked);
@@ -524,12 +623,17 @@
         <div><label class="f">الجوال</label><input class="in ltr" value="${esc(phoneShow(c.phone))}" disabled style="width:100%"></div></div>
         <label class="f">ملاحظات (نوع البشرة، حساسية، أدوية…)</label><textarea class="in" id="pp-notes">${esc(c.notes || '')}</textarea>
         <label class="row muted" style="margin-top:8px"><input type="checkbox" id="pp-opt" ${c.opt_out ? 'checked' : ''}> لا ترسلي لها عروض</label>
+        <div class="strike-box ${Number(c.strikes) >= Number(S.settings.max_strikes || 2) && Number(S.settings.max_strikes || 2) > 0 ? 'bad' : ''}">
+          <span>⚠️ الإنذارات: <b>${Number(c.strikes || 0)}</b> من ${Number(S.settings.max_strikes || 2)} <span class="muted">(عدم حضور، أو إلغاء متأخر، أو إلغاء ثاني)</span></span>
+          ${Number(c.strikes) ? '<button class="btn sm" id="pp-reset">تصفير</button>' : ''}</div>
+        <label class="row muted"><input type="checkbox" id="pp-block" ${c.booking_blocked ? 'checked' : ''}> الحجز لها عن طريقي فقط (بدون حجز تلقائي)</label>
         <div class="acts"><button class="btn pri" id="pp-save">حفظ</button></div></div>
       <div class="card"><h3>المواعيد (${appts.length})</h3>${appts.length ? appts.map((a) => `<div class="row" style="padding:5px 0;border-bottom:1px solid var(--line)"><span>${esc(fShort.format(new Date(a.starts_at)))} ${esc(t12(a.starts_at))}</span><span class="grow">${esc((svc(a.service_id) || {}).name || '')}</span><span class="chip st-${a.status}">${APPT[a.status]}</span></div>`).join('') : '<p class="muted">لا توجد</p>'}</div>`;
     $('#pp-back', el).onclick = () => history.back();
+    const rs_ = $('#pp-reset', el); if (rs_) rs_.onclick = () => guard(async () => { await api.update('contacts', c.id, { strikes: 0 }); pagePatient(el, id); }, 'تم تصفير الإنذارات');
     $('#pp-chat', el).onclick = () => (location.hash = 'inbox/' + c.id);
     $('#pp-book', el).onclick = () => addAppt({ contact: c, day: today() });
-    $('#pp-save', el).onclick = () => guard(async () => { await api.update('contacts', c.id, { name: $('#pp-name', el).value.trim() || null, notes: $('#pp-notes', el).value.trim() || null, opt_out: $('#pp-opt', el).checked }); }, 'تم الحفظ');
+    $('#pp-save', el).onclick = () => guard(async () => { await api.update('contacts', c.id, { name: $('#pp-name', el).value.trim() || null, notes: $('#pp-notes', el).value.trim() || null, opt_out: $('#pp-opt', el).checked, booking_blocked: $('#pp-block', el).checked }); }, 'تم الحفظ');
   }
 
   // ================================================================== REPORTS
@@ -592,17 +696,37 @@
           <div><label class="f">أقل وقت قبل الحجز (دقيقة)</label><input class="in" type="number" id="st-lead" value="${esc(st.lead_minutes || '60')}"></div>
           <div><label class="f">الحجز متاح لكم يوم قدّام</label><input class="in" type="number" id="st-ahead" value="${esc(st.days_ahead || '14')}"></div></div>
         <div class="acts"><button class="btn pri" id="st-save">حفظ</button></div></div>
+      <div class="card"><h3>🧠 قواعد الحجز</h3>
+        <div class="grid2">
+          <div><label class="f">المواعيد تبدأ كل</label><select class="in" id="rl-step">${[5, 10, 15, 20, 30, 60].map((n) => `<option value="${n}" ${Number(st.slot_step || 30) === n ? 'selected' : ''}>${n} دقائق</option>`).join('')}</select></div>
+          <div><label class="f">سعر الكشفية (ر.س)</label><input class="in" type="number" id="rl-fee" value="${esc(st.consult_fee || '')}" placeholder="مثلاً 150"></div>
+        </div>
+        <label class="f">ملاحظة الكشفية (تظهر للمريضة مع الأسعار)</label><input class="in" id="rl-note" value="${esc(st.consult_note || '')}">
+        <label class="row opt-line"><input type="checkbox" id="rl-smart" ${st.smart_fill === 'true' ? 'checked' : ''}> <span><b>التعبئة الذكية:</b> الواتساب يعرض أول شي الأيام اللي فيها مواعيد، والأوقات اللي جنبها، ويفتح يوم جديد بس لما يقرب يمتلي (أقل من <input class="in mini" type="number" id="rl-fill" value="${esc(st.fill_threshold || '6')}"> وقت فاضي)</span></label>
+        <label class="row opt-line"><input type="checkbox" id="rl-wait" ${st.waitlist_enabled !== 'false' ? 'checked' : ''}> <span><b>قائمة الانتظار:</b> المريضة تقدر تضغط "أبغى وقت أقرب"، وأول ما ينلغى موعد يوصلها الوقت تلقائياً</span></label>
+        <label class="row opt-line"><span><b>تحرير المواعيد غير المؤكدة:</b> إذا ما أكّدت المريضة، يتحرر موعدها قبله بـ <select class="in mini" id="rl-rel">${[[0, 'لا (متوقف)'], [2, 'ساعتين'], [3, '3 ساعات'], [4, '4 ساعات'], [6, '6 ساعات'], [12, '12 ساعة']].map(([v, l]) => `<option value="${v}" ${Number(st.release_hours || 0) === v ? 'selected' : ''}>${l}</option>`).join('')}</select> ويروح لقائمة الانتظار</span></label>
+        <label class="row opt-line"><span><b>الإنذارات:</b> الإلغاء قبل الموعد بأقل من <input class="in mini" type="number" id="rl-late" value="${esc(st.late_cancel_hours || '2')}"> ساعة، أو الإلغاء الثاني، أو عدم الحضور = إنذار. بعد <input class="in mini" type="number" id="rl-max" value="${esc(st.max_strikes || '2')}"> إنذار ما تقدر تحجز تلقائياً، وتتحول لك (0 = متوقف)</span></label>
+        <div class="acts"><button class="btn pri" id="rl-save">حفظ القواعد</button></div></div>
       <div class="card"><h3>🕐 أوقات الدوام</h3><div id="st-hours">${S.hours.map(hourRow).join('')}</div><div class="acts"><button class="btn pri" id="st-hsave">حفظ الأوقات</button></div></div>
       <div class="card"><h3>🌿 إجازة أو إغلاق</h3>
         ${blocks.map((b) => `<div class="row" style="padding:4px 0"><span class="grow">${esc(fShort.format(new Date(b.starts_at)))} ← ${esc(fShort.format(new Date(new Date(b.ends_at).getTime() - 1)))} ${b.reason ? '· ' + esc(b.reason) : ''}</span><button class="icon-btn" data-bdel="${b.id}" aria-label="حذف">🗑</button></div>`).join('') || '<p class="muted">لا توجد إجازات قادمة</p>'}
         <div class="row" style="margin-top:8px">من <input class="in" type="date" id="bl-f" value="${today()}" style="width:auto"> إلى <input class="in" type="date" id="bl-t" value="${today()}" style="width:auto"><input class="in grow" id="bl-r" placeholder="السبب (اختياري)"><button class="btn" id="bl-add">إضافة إجازة</button></div>
         <p class="muted">خلال الإجازة لا تظهر أي أوقات للحجز في الواتساب.</p></div>
-      <div class="card"><h3>💆‍♀️ الخدمات</h3><div class="tbl-wrap"><table class="t"><thead><tr><th>الخدمة</th><th>المدة (د)</th><th>السعر</th><th>تعليمات بعد الجلسة</th><th>متاحة</th></tr></thead><tbody>
+      <div class="card"><h3>💆‍♀️ الخدمات</h3><div class="tbl-wrap"><table class="t"><thead><tr><th>الخدمة</th><th>المدة (د)</th><th>السعر</th><th>نوع السعر</th><th>تعليمات بعد الجلسة</th><th>متاحة</th></tr></thead><tbody>
         ${S.services.map((s) => `<tr data-s="${s.id}"><td><input class="in" data-k="name" value="${esc(s.name)}" maxlength="24"></td><td><input class="in" type="number" data-k="duration_min" value="${s.duration_min}" style="width:75px"></td>
-          <td><input class="in" type="number" data-k="price" value="${s.price}" style="width:90px"></td><td><input class="in" data-k="aftercare" value="${esc(s.aftercare || '')}"></td><td><input type="checkbox" data-k="active" ${s.active ? 'checked' : ''}></td></tr>`).join('')}</tbody></table></div>
+          <td><input class="in" type="number" data-k="price" value="${s.price}" style="width:90px"></td>
+          <td><select class="in" data-k="price_mode" style="width:auto">${[['fixed', 'ثابت'], ['from', 'يبدأ من'], ['after', 'بعد الكشف']].map(([v, l]) => `<option value="${v}" ${(s.price_mode || 'fixed') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td><td><input class="in" data-k="aftercare" value="${esc(s.aftercare || '')}"></td><td><input type="checkbox" data-k="active" ${s.active ? 'checked' : ''}></td></tr>`).join('')}</tbody></table></div>
         <button class="btn sm" id="sv-add" style="margin-top:8px">＋ خدمة</button></div>
       <div class="card"><h3>💬 ردودي الجاهزة</h3>${S.quick.map((q) => `<div class="row" style="margin-bottom:6px;align-items:flex-start"><input class="in" style="width:130px" value="${esc(q.title)}" data-qt="${q.id}"><textarea class="in grow" rows="2" data-qb="${q.id}">${esc(q.body)}</textarea><button class="icon-btn" data-qd="${q.id}" aria-label="حذف">🗑</button></div>`).join('')}
         <button class="btn sm" id="qr-add">＋ رد جاهز</button></div>`;
+    $('#rl-save', el).onclick = () => guard(async () => {
+      const rows = { slot_step: $('#rl-step', el).value, consult_fee: String(Number($('#rl-fee', el).value) || ''), consult_note: $('#rl-note', el).value.trim(),
+        smart_fill: $('#rl-smart', el).checked ? 'true' : 'false', fill_threshold: String(Number($('#rl-fill', el).value) || 6), waitlist_enabled: $('#rl-wait', el).checked ? 'true' : 'false',
+        release_hours: $('#rl-rel', el).value, late_cancel_hours: String(Number($('#rl-late', el).value) || 0), max_strikes: String(Math.max(0, Number($('#rl-max', el).value) || 0)) };
+      if (rows.consult_fee === '0') rows.consult_fee = '';
+      for (const [key, value] of Object.entries(rows)) await api.upsert('settings', { key, value }, 'key');
+      await loadRef();
+    }, 'تم حفظ القواعد');
     $('#st-save', el).onclick = () => guard(async () => {
       const rows = { bot_enabled: $('#st-bot', el).checked ? 'true' : 'false', welcome: $('#st-welcome', el).value.trim(), clinic_name: $('#st-name', el).value.trim(), wa_number: normPhone($('#st-wa', el).value),
         address: $('#st-addr', el).value.trim(), location_url: $('#st-loc', el).value.trim(), lead_minutes: String(Number($('#st-lead', el).value) || 0), days_ahead: String(Number($('#st-ahead', el).value) || 14) };
@@ -692,7 +816,8 @@
       <label class="f">اسم المستخدم</label><input class="in ltr" id="lg-u" autocomplete="username" style="width:100%">
       <label class="f">كلمة المرور</label><input class="in ltr" id="lg-p" type="password" autocomplete="current-password" style="width:100%">
       <div class="acts"><button class="btn pri" id="lg-ok" style="width:100%">دخول</button></div>
-      <p class="muted" style="margin-top:14px">أول مرة؟ <a href="#" id="lg-first">إنشاء الحساب</a></p></div></div>`;
+      <p class="muted" style="margin-top:14px">أول مرة؟ <a href="#" id="lg-first">إنشاء الحساب</a></p>
+      ${window.Capacitor ? '' : '<a class="btn" style="width:100%;margin-top:6px" href="clinic-app.apk" download>📲 تنزيل التطبيق للأندرويد</a>'}</div></div>`;
     const go = () => guard(async () => { await api.signIn($('#lg-u').value, $('#lg-p').value); await boot(); });
     $('#lg-ok').onclick = go; $('#lg-p').onkeydown = (e) => e.key === 'Enter' && go();
     $('#lg-first').onclick = (e) => { e.preventDefault(); modal(`<h2>إنشاء حساب الدكتورة</h2><p class="muted">مرة واحدة فقط.</p>
