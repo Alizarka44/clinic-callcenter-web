@@ -884,7 +884,7 @@
       <label class="f">كلمة المرور</label><input class="in ltr" id="lg-p" type="password" autocomplete="current-password" style="width:100%">
       <div class="acts"><button class="btn pri" id="lg-ok" style="width:100%">دخول</button></div>
       <p class="muted" style="margin-top:14px">أول مرة؟ <a href="#" id="lg-first">إنشاء الحساب</a></p>
-      ${window.Capacitor ? '' : '<a class="btn" style="width:100%;margin-top:6px" href="https://github.com/Alizarka44/clinic-callcenter-web/releases/latest/download/clinic-app.apk">📲 تنزيل التطبيق للأندرويد</a>'}</div></div>`;
+      ${window.Capacitor || sessionStorage.getItem('inApp') ? '' : '<a class="btn" style="width:100%;margin-top:6px" href="https://github.com/Alizarka44/clinic-callcenter-web/releases/latest/download/clinic-app.apk">📲 تنزيل التطبيق للأندرويد</a>'}</div></div>`;
     const go = () => guard(async () => { await api.signIn($('#lg-u').value, $('#lg-p').value); await boot(); });
     $('#lg-ok').onclick = go; $('#lg-p').onkeydown = (e) => e.key === 'Enter' && go();
     $('#lg-first').onclick = (e) => { e.preventDefault(); modal(`<h2>إنشاء حساب الدكتورة</h2><p class="muted">مرة واحدة فقط.</p>
