@@ -172,7 +172,14 @@ export function createBot(store) {
     return [msgList(intro || s.welcome || 'أهلاً بك 🌸 كيف نقدر نخدمك؟', 'القائمة', rows, s.clinic_name || 'العيادة')];
   }
 
-  async function services() { return (await store.services()).filter((x) => x.active !== false); }
+  // the doctor arranges the services herself (settings.service_order = JSON list of ids); new ones go last
+  async function services() {
+    const list = (await store.services()).filter((x) => x.active !== false);
+    let order = []; try { order = JSON.parse((await store.settings()).service_order || '[]') || []; } catch (_) { order = []; }
+    if (!order.length) return list;
+    const at = (x) => { const i = order.indexOf(x.id); return i < 0 ? 1e6 : i; };
+    return list.map((x, i) => [x, i]).sort((a, b) => at(a[0]) - at(b[0]) || a[1] - b[1]).map((x) => x[0]);
+  }
 
   async function chooseService() {
     const list = await services();
@@ -369,7 +376,7 @@ export function createBot(store) {
     if (id === 'm:prices') {
       const list = await services();
       const fee = s.consult_fee ? `\n\n🩺 الكشفية: ${money(s.consult_fee)}${s.consult_note ? `\n${s.consult_note}` : ''}` : '';
-      return [msgButtons(`💰 الأسعار:\n${list.map((x) => `• ${x.name}: ${priceText(x)}`).join('\n')}${fee}\n\n${s.price_note || 'ℹ️ الأسعار متغيرة حسب العروض المتاحة 🔥'}`, [{ id: 'm:book', title: '📅 حجز موعد' }, { id: 'm:menu', title: '↩️ القائمة' }])];
+      return [msgButtons(`💰 الأسعار:\n${list.map((x) => `• ${x.name}: ${priceText(x)}`).join('\n')}${fee}\n\n${s.price_note || 'ℹ️ الأسعار متغيرة حسب العروض المتاحة، ويمكنكم الاطلاع على العروض والأسعار من خانة العروض 🔥'}`, [{ id: 'm:book', title: '📅 حجز موعد' }, { id: 'm:offers', title: '🔥 العروض' }, { id: 'm:menu', title: '↩️ القائمة' }])];
     }
     if (id === 'm:info') {
       const hours = await store.workHours();

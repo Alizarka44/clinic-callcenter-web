@@ -625,3 +625,5 @@ select.in.mini { width: auto; }
 
 .tip-box.bad { background: #fff1f2; border-color: #fecdd3; color: #9f1239; }
 details.tip-box summary { cursor: pointer; }
+
+td.ord { white-space: nowrap; } td.ord .r-btn { display: inline-grid; width: 34px; height: 34px; color: #0f766e; border-color: #99f6e4; margin-inline-end: 4px; } td.ord .r-btn:disabled { opacity: .3; }

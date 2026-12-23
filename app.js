@@ -111,6 +111,8 @@
     ]);
     S.settings = Object.fromEntries(st.map((r) => [r.key, r.value]));
     const hm = (v) => (v ? String(v).slice(0, 5) : null);
+    let ord = []; try { ord = JSON.parse(S.settings.service_order || '[]') || []; } catch (_) { ord = []; }
+    if (ord.length) { const at = (x) => { const i = ord.indexOf(x.id); return i < 0 ? 1e6 : i; }; svcs.sort((x, y) => at(x) - at(y)); }
     Object.assign(S, { services: svcs, quick: q, links, hours: hours.map((h) => ({ ...h, open1: hm(h.open1), close1: hm(h.close1), open2: hm(h.open2), close2: hm(h.close2) })) });
   }
   const svc = (id) => S.services.find((s) => s.id === id);
@@ -1079,7 +1081,7 @@
           <div><label class="f">سعر الكشفية (ر.س)</label><input class="in" type="number" id="rl-fee" value="${esc(st.consult_fee || '')}" placeholder="مثلاً 150"></div>
         </div>
         <label class="f">ملاحظة الكشفية (تظهر للمريضة مع الأسعار)</label><input class="in" id="rl-note" value="${esc(st.consult_note || '')}">
-        <label class="f">ملاحظة تحت قائمة الأسعار</label><input class="in" id="rl-pnote" value="${esc(st.price_note || 'ℹ️ الأسعار متغيرة حسب العروض المتاحة 🔥')}">
+        <label class="f">ملاحظة تحت قائمة الأسعار</label><input class="in" id="rl-pnote" value="${esc(st.price_note || 'ℹ️ الأسعار متغيرة حسب العروض المتاحة، ويمكنكم الاطلاع على العروض والأسعار من خانة العروض 🔥')}">
         <label class="row opt-line"><span><b>الأوقات المعروضة للمريضة:</b> تشوف <select class="in mini" id="rl-opts">${[[0, 'كل الأوقات'], [2, 'وقتين'], [3, '3 أوقات'], [4, '4 أوقات'], [5, '5 أوقات']].map(([v, l]) => `<option value="${v}" ${Number(st.max_options || 0) === v ? 'selected' : ''}>${l}</option>`).join('')}</select> فقط باليوم، بين كل وقت والثاني <select class="in mini" id="rl-gap">${[20, 30, 40, 60].map((v) => `<option value="${v}" ${Number(st.option_gap || 30) === v ? 'selected' : ''}>${v} دقيقة</option>`).join('')}</select>، وتكون جنب المواعيد المحجوزة عشان يومك يبقى متقارب</span></label>
         <label class="row opt-line"><span><b>التذكير:</b> رسالة التذكير تنرسل قبل الموعد بـ <select class="in mini" id="rl-rem">${[12, 24, 48].map((v) => `<option value="${v}" ${Number(st.reminder_hours || 24) === v ? 'selected' : ''}>${v} ساعة</option>`).join('')}</select></span></label>
         <label class="row opt-line"><input type="checkbox" id="rl-smart" ${st.smart_fill === 'true' ? 'checked' : ''}> <span><b>التعبئة الذكية:</b> الواتساب يعرض أول شي الأيام اللي فيها مواعيد، والأوقات اللي جنبها، ويفتح يوم جديد بس لما يقرب يمتلي (أقل من <input class="in mini" type="number" id="rl-fill" value="${esc(st.fill_threshold || '6')}"> وقت فاضي)</span></label>
@@ -1094,8 +1096,8 @@
         ${blocks.map((b) => `<div class="row" style="padding:4px 0"><span class="grow">${esc(fShort.format(new Date(b.starts_at)))} ← ${esc(fShort.format(new Date(new Date(b.ends_at).getTime() - 1)))} ${b.reason ? '· ' + esc(b.reason) : ''}</span><button class="icon-btn" data-bdel="${b.id}" aria-label="حذف">🗑</button></div>`).join('') || '<p class="muted">لا توجد إجازات قادمة</p>'}
         <div class="row" style="margin-top:8px">من <input class="in" type="date" id="bl-f" value="${today()}" style="width:auto"> إلى <input class="in" type="date" id="bl-t" value="${today()}" style="width:auto"><input class="in grow" id="bl-r" placeholder="السبب (اختياري)"><button class="btn" id="bl-add">إضافة إجازة</button></div>
         <p class="muted">خلال الإجازة لا تظهر أي أوقات للحجز في الواتساب.</p></div>
-      <div class="card"><h3>💆‍♀️ الخدمات</h3><div class="tbl-wrap"><table class="t"><thead><tr><th>الخدمة</th><th>المدة (د)</th><th>السعر</th><th>نوع السعر</th><th>تعليمات بعد الجلسة</th><th>متاحة</th></tr></thead><tbody>
-        ${S.services.map((s) => `<tr data-s="${s.id}"><td><input class="in" data-k="name" value="${esc(s.name)}" maxlength="24"></td><td><input class="in" type="number" data-k="duration_min" value="${s.duration_min}" style="width:75px"></td>
+      <div class="card"><h3>💆‍♀️ الخدمات</h3><div class="tbl-wrap"><table class="t"><thead><tr><th>الترتيب</th><th>الخدمة</th><th>المدة (د)</th><th>السعر</th><th>نوع السعر</th><th>تعليمات بعد الجلسة</th><th>متاحة</th></tr></thead><tbody>
+        ${S.services.map((s) => `<tr data-s="${s.id}"><td class="ord"><button class="r-btn" data-up="${s.id}" aria-label="فوق" ${S.services[0] === s ? 'disabled' : ''}>▲</button><button class="r-btn" data-dn="${s.id}" aria-label="تحت" ${S.services[S.services.length - 1] === s ? 'disabled' : ''}>▼</button></td><td><input class="in" data-k="name" value="${esc(s.name)}" maxlength="24"></td><td><input class="in" type="number" data-k="duration_min" value="${s.duration_min}" style="width:75px"></td>
           <td><input class="in" type="number" data-k="price" value="${s.price}" style="width:90px"></td>
           <td><select class="in" data-k="price_mode" style="width:auto">${[['fixed', 'ثابت'], ['from', 'يبدأ من'], ['after', 'بعد الكشف']].map(([v, l]) => `<option value="${v}" ${(s.price_mode || 'fixed') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td><td><input class="in" data-k="aftercare" value="${esc(s.aftercare || '')}"></td><td><input type="checkbox" data-k="active" ${s.active ? 'checked' : ''}></td></tr>`).join('')}</tbody></table></div>
         <button class="btn sm" id="sv-add" style="margin-top:8px">＋ خدمة</button></div>
@@ -1188,6 +1190,15 @@
       if (k === 'aftercare' && v === '') v = null;
       guard(() => api.update('services', i.closest('tr').dataset.s, { [k]: v }).then(loadRef), 'تم');
     }));
+    const moveSvc = (id, d) => guard(async () => {
+      const ids = S.services.map((x) => x.id); const i = ids.indexOf(id), j = i + d;
+      if (i < 0 || j < 0 || j >= ids.length) return;
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+      await api.upsert('settings', { key: 'service_order', value: JSON.stringify(ids) }, 'key');
+      await loadRef(); pageAdmin(el);
+    });
+    $$('[data-up]', el).forEach((b) => (b.onclick = () => moveSvc(b.dataset.up, -1)));
+    $$('[data-dn]', el).forEach((b) => (b.onclick = () => moveSvc(b.dataset.dn, 1)));
     $('#sv-add', el).onclick = () => guard(async () => { await api.insert('services', { name: 'خدمة جديدة', category: 'عام', duration_min: 30, price: 0, active: true }); pageAdmin(el); });
     $$('[data-qt]', el).forEach((i) => (i.onchange = () => guard(() => api.update('quick_replies', i.dataset.qt, { title: i.value.trim() }).then(loadRef), 'تم')));
     $$('[data-qb]', el).forEach((i) => (i.onchange = () => guard(() => api.update('quick_replies', i.dataset.qb, { body: i.value.trim() }).then(loadRef), 'تم')));
