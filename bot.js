@@ -36,6 +36,22 @@ export function orderCompact(slots, busy, duration, gapMin = 60) {
   });
   return [...slots.filter(near), ...slots.filter((t) => !near(t))];
 }
+/**
+ * v3.2: show the patient only a few times per day (e.g. 3), `gapMin` apart, starting next to the
+ * appointments already booked so the doctor's day stays compact. `slots` are Dates in day order.
+ */
+export function pickOptions(slots, busy, duration, max, gapMin = 30) {
+  if (!(max > 0) || slots.length <= max) return slots;
+  const day = [...slots].sort((a, b) => a - b);
+  const appts = (busy || []).filter(isAppt).map((b) => [new Date(b.starts_at).getTime(), new Date(b.ends_at).getTime()]);
+  const dist = (t) => appts.length ? Math.min(...appts.map(([s, e]) => { const ts = t.getTime(), te = ts + duration * 60000; return ts >= e ? ts - e : s >= te ? s - te : 0; })) : 0;
+  let anchor = 0;
+  if (appts.length) day.forEach((t, i) => { if (dist(t) < dist(day[anchor])) anchor = i; });
+  const picked = [day[anchor]];
+  for (let i = anchor + 1; i < day.length && picked.length < max; i++) if (day[i] - picked[picked.length - 1] >= gapMin * 60000) picked.push(day[i]);
+  for (let i = anchor - 1; i >= 0 && picked.length < max; i--) if (picked[0] - day[i] >= gapMin * 60000) picked.unshift(day[i]);
+  return picked;
+}
 const cut = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 
 /** Free start times on one day for a service of `duration` minutes. */
@@ -189,8 +205,9 @@ export function createBot(store) {
     for (let i = 0; i <= ahead; i++) {
       const day = addDays(c.first, i);
       if (openSet && !openSet.has(day)) continue;
-      const n = freeSlots({ day, ...c.opt }).length;
+      let n = freeSlots({ day, ...c.opt }).length;
       if (!n) continue;
+      if (Number(s.max_options) > 0) n = Math.min(n, Number(s.max_options));
       const from = atRiyadh(day, '00:00').getTime(), to = atRiyadh(addDays(day, 1), '00:00').getTime();
       const booked = c.opt.busy.some((b) => isAppt(b) && new Date(b.starts_at).getTime() < to && new Date(b.ends_at).getTime() > from);
       days.push({ day, i, n, booked });
@@ -220,7 +237,9 @@ export function createBot(store) {
     if (!c) return chooseService();
     let all = freeSlots({ day, ...c.opt });
     const s = await store.settings();
-    if (s.smart_fill === 'true') all = orderCompact(all, c.opt.busy, c.svc.duration_min);
+    const maxOpt = Number(s.max_options) || 0;
+    if (maxOpt > 0) all = pickOptions(all, c.opt.busy, c.svc.duration_min, maxOpt, Number(s.option_gap) || 30);
+    else if (s.smart_fill === 'true') all = orderCompact(all, c.opt.busy, c.svc.duration_min);
     if (!all.length) return chooseDay(st, null, 'هذا اليوم امتلأ، اختاري يوماً آخر.');
     const per = 9; const p = Math.max(0, page || 0);
     const slice = all.slice(p * per, p * per + per);
@@ -350,7 +369,7 @@ export function createBot(store) {
     if (id === 'm:prices') {
       const list = await services();
       const fee = s.consult_fee ? `\n\n🩺 الكشفية: ${money(s.consult_fee)}${s.consult_note ? `\n${s.consult_note}` : ''}` : '';
-      return [msgButtons(`💰 الأسعار:\n${list.map((x) => `• ${x.name}: ${priceText(x)}`).join('\n')}${fee}\n\nالخصومات تكون عن طريق العروض 🔥`, [{ id: 'm:book', title: '📅 حجز موعد' }, { id: 'm:menu', title: '↩️ القائمة' }])];
+      return [msgButtons(`💰 الأسعار:\n${list.map((x) => `• ${x.name}: ${priceText(x)}`).join('\n')}${fee}\n\n${s.price_note || 'ℹ️ الأسعار متغيرة حسب العروض المتاحة 🔥'}`, [{ id: 'm:book', title: '📅 حجز موعد' }, { id: 'm:menu', title: '↩️ القائمة' }])];
     }
     if (id === 'm:info') {
       const hours = await store.workHours();
@@ -376,6 +395,13 @@ export function createBot(store) {
       await store.saveContact({ name, bot_state: next });
       return confirmCard(next);
     }
+    // typed answers to the reminder: "تأكيد" / "إلغاء" / "تأجيل"
+    if (/^[\s(*]*(تأكيد|تاكيد|أكد|اكد|أؤكد|مؤكد|confirm)/i.test(text)) {
+      const up = (await store.upcoming(contact.id, store.now().toISOString())).filter((a) => a.status === 'booked').sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at));
+      if (up.length && await store.setApptStatus(up[0].id, 'confirmed', contact.id)) return [msgText(`تم تأكيد موعدك ✅ ${dayLabel(ymd(up[0].starts_at))} الساعة ${timeLabel(up[0].starts_at)}\nننتظرك 🌸`)];
+      return mine(contact);
+    }
+    if (/^[\s(*]*(إلغاء|الغاء|تأجيل|تاجيل|تغيير)/.test(text)) return mine(contact);
     if (text) for (const [re, to] of KW) if (re.test(text)) return handle(contact, { id: to });
     return menu();
   }
