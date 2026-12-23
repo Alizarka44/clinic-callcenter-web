@@ -645,7 +645,19 @@
   // ================================================================== PHONE BOOK IMPORT
   // Reads the clinic phone's contacts (Android app: asks permission; Chrome on Android: contact picker;
   // anywhere: a .vcf file exported from the Contacts app) and adds them as patients.
-  const contactsPlugin = () => { try { return window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() && window.Capacitor.registerPlugin ? window.Capacitor.registerPlugin('Contacts') : null; } catch (_) { return null; } };
+  // The app loads this site inside the Android shell, so @capacitor/core is not on the page: there is no
+  // Capacitor.registerPlugin here. Talk to the native Contacts plugin through the bridge itself (nativePromise).
+  const inApp = () => { const C = window.Capacitor; return !!(C && C.nativePromise && (!C.getPlatform || C.getPlatform() !== 'web')); };
+  const contactsPlugin = () => {
+    try {
+      const C = window.Capacitor;
+      if (!inApp()) return null;
+      const heads = C.PluginHeaders;
+      if (Array.isArray(heads) && heads.length && !heads.some((h) => h && h.name === 'Contacts')) return null; // old app without the plugin
+      const call = (m, o) => Promise.race([C.nativePromise('Contacts', m, o || {}), new Promise((_, no) => setTimeout(() => no(new Error('PLUGIN_TIMEOUT')), m === 'getContacts' ? 120000 : 60000))]);
+      return { checkPermissions: () => call('checkPermissions'), requestPermissions: () => call('requestPermissions'), getContacts: (o) => call('getContacts', o) };
+    } catch (_) { return null; }
+  };
   function parseVcf(text) {
     const out = [];
     const lines = String(text).replace(/\r\n[ \t]/g, '').replace(/\n[ \t]/g, '').split(/\r?\n/);
@@ -696,14 +708,16 @@
     }
     return null;
   }
-  async function syncPhonebook(silent) {
+  async function syncPhonebook(silent, say) {
     const plug = contactsPlugin(); if (!plug) return null;
     const perm = await plug.checkPermissions().catch(() => ({}));
     if (perm.contacts !== 'granted') { if (silent) return null; const r = await plug.requestPermissions(); if (r.contacts !== 'granted') throw new Error('لازم تسمحين للتطبيق بالوصول لجهات الاتصال (إعدادات الجوال > التطبيقات > مواعيد العيادة > الأذونات).'); }
+    if (say) say('جارٍ قراءة أسماء الجوال…');
     const raw = await readDeviceContacts();
     const items = cleanContacts(raw || []);
     const tot = { added: 0, updated: 0, skipped: 0, total: items.length };
     for (let i = 0; i < items.length; i += 400) {
+      if (say) say(`جارٍ الإضافة… ${Math.min(i + 400, items.length)} / ${items.length}`);
       const r = await api.rpc('import_contacts', { items: items.slice(i, i + 400) });
       for (const k of ['added', 'updated', 'skipped']) tot[k] += Number((r || {})[k] || 0);
     }
@@ -726,7 +740,14 @@
         $('#pb-go', m).onclick = () => guard(async () => {
           const go = $('#pb-go', m); go.disabled = true; go.textContent = 'جارٍ القراءة والإضافة…';
           localStorage.setItem('pbAuto', $('#pb-auto', m).checked ? '1' : '0');
-          const t = await syncPhonebook(false);
+          let t;
+          try { t = await syncPhonebook(false, (msg) => { go.textContent = msg; }); } catch (e) {
+            console.error(e);
+            $('#pb-res', m).innerHTML = `<div class="tip-box bad">⚠️ ما قدرنا نقرأ أسماء الجوال.<br><small class="ltr">${esc(String((e && e.message) || e))}</small><br>جرّبي الطريقة المضمونة: <button class="btn sm" id="pb-file">📄 استيراد من ملف الأسماء</button></div>`;
+            $('#pb-file', m).onclick = () => { close(); importPhonebookWeb(after); };
+            return;
+          }
+          if (!t.total) { $('#pb-res', m).innerHTML = '<div class="tip-box bad">ما لقينا أي رقم في أسماء هذا الجوال. تأكدي إن الأسماء محفوظة في الجوال أو حساب قوقل، مو في الشريحة فقط.</div>'; return; }
           close();
           toast(`تم ✅ ${t.total} رقم في الجوال: أُضيفت ${t.added} مريضة${t.updated ? ` وتحدّث ${t.updated} اسم` : ''}`);
           if (after) after();
@@ -743,7 +764,8 @@
         ${native ? `<button class="imp-opt" id="im-dev"><span class="io-ic">📱</span><b>من جهات اتصال هذا الجوال</b><small>في الشاشة اللي تطلع اضغطي "تحديد الكل" فوق ثم "تم"</small></button>` : ''}
         <label class="imp-opt"><span class="io-ic">📄</span><b>من ملف جهات الاتصال (vcf)</b><small>من تطبيق الأسماء: الإعدادات > تصدير > ملف vcf</small><input type="file" id="im-file" accept=".vcf,text/vcard,text/x-vcard" hidden></label>
       </div>
-      <p class="tip-box">💡 الأسهل: من <b>تطبيق العيادة على الأندرويد</b> الاستيراد يكون لكل الأسماء بضغطة وحدة، ويتحدث تلقائياً كل يوم.</p>
+      ${inApp() && !contactsPlugin() ? `<p class="tip-box bad">⚠️ نسخة التطبيق على هذا الجوال قديمة وما تقرأ الأسماء مباشرة. <a href="https://github.com/Alizarka44/clinic-callcenter-web/releases/latest/download/clinic-app.apk" target="_blank" rel="noopener"><b>نزّلي آخر نسخة من هنا</b></a> وثبتيها فوق القديمة، أو استخدمي ملف الأسماء تحت.</p>` : `<p class="tip-box">💡 الأسهل: من <b>تطبيق العيادة على الأندرويد</b> الاستيراد يكون لكل الأسماء بضغطة وحدة، ويتحدث تلقائياً كل يوم.</p>`}
+      <details class="tip-box"><summary><b>كيف أطلع ملف الأسماء؟</b></summary>افتحي تطبيق <b>جهات الاتصال</b> في الجوال ← القائمة ☰ أو ⋮ ← <b>إدارة جهات الاتصال</b> ← <b>تصدير</b> ← احفظي الملف (contacts.vcf). بعدها ارجعي هنا واضغطي "من ملف جهات الاتصال" واختاريه.</details>
       <div id="im-prev"></div>
       <div class="acts"><button class="btn" data-close>إغلاق</button></div>`, (m, close) => {
       let items = [];
