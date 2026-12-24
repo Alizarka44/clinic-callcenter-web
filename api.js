@@ -58,6 +58,7 @@
         return r.data ? r.data : { id: uid, pending: true };
       },
       async rows(table, o = {}) { return err(await applyOpts(sb.from(table).select(o.select || '*'), o)); },
+      async count(table, o = {}) { const r = await applyOpts(sb.from(table).select('id', { count: 'exact', head: true }), { ...o, order: null, limit: null }); if (r.error) throw r.error; return r.count || 0; },
       async one(table, id, select) { return err(await sb.from(table).select(select || '*').eq('id', id).maybeSingle()); },
       async insert(table, row) { return err(await sb.from(table).insert(row).select().single()); },
       async update(table, id, patch) { return err(await sb.from(table).update(patch).eq('id', id).select().single()); },
@@ -282,6 +283,7 @@
         if (o.limit) r = r.slice(0, o.limit);
         return copy(r.map((x) => expand(x, o.select)));
       },
+      async count(table, o = {}) { return (await this.rows(table, { ...o, order: null, limit: null })).length; },
       async one(table, id, select) { load(); const r = db[table].find((x) => x.id === id); return r ? copy(expand(r, select)) : null; },
       async insert(table, row) {
         load();

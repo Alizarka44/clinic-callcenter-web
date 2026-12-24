@@ -627,3 +627,5 @@ select.in.mini { width: auto; }
 details.tip-box summary { cursor: pointer; }
 
 td.ord { white-space: nowrap; } td.ord .r-btn { display: inline-grid; width: 34px; height: 34px; color: #0f766e; border-color: #99f6e4; margin-inline-end: 4px; } td.ord .r-btn:disabled { opacity: .3; }
+
+.pt-total { margin-bottom: 8px; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 12px; padding: 8px 12px; font-size: 14px; } .pt-total b { font-size: 18px; color: #0f766e; }

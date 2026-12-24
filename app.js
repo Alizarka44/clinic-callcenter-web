@@ -969,8 +969,10 @@
       $('#pt-import', el).onclick = () => importPhonebook(() => pagePatients(el));
     }
     const q = $('#pt-q', el).value;
-    const list = await api.rows('contacts', { order: ['created_at', false], limit: 500, search: { cols: ['name', 'wa_name', 'phone'], q: normPhone(q).length >= 4 ? normPhone(q).replace(/^966/, '') : q } });
-    $('#pt-list', el).innerHTML = list.length ? `<div class="muted" style="margin-bottom:6px">${list.length} مريضة</div><div class="plist">${list.map((c) => `<button class="prow" data-id="${c.id}"><span class="av">${esc(initials(c))}</span><span class="grow"><b>${esc(nameOf(c))}</b> <span class="muted ltr">${esc(phoneShow(c.phone))}</span></span><span class="chip src-${esc(c.source)}">${esc((SOURCES[c.source] || SOURCES.other)[1])} ${esc((SOURCES[c.source] || SOURCES.other)[0])}</span></button>`).join('')}</div>` : '<div class="empty">لا يوجد</div>';
+    const search = { cols: ['name', 'wa_name', 'phone'], q: normPhone(q).length >= 4 ? normPhone(q).replace(/^966/, '') : q };
+    const list = await api.rows('contacts', { order: ['created_at', false], limit: 500, search });
+    const total = list.length < 500 ? list.length : await api.count('contacts', { search }).catch(() => list.length);
+    $('#pt-list', el).innerHTML = list.length ? `<div class="pt-total"><b>${Number(total).toLocaleString('en-US')}</b> مريضة${q ? ' بهذا البحث' : ' مسجلة'}${total > list.length ? ` <span class="muted">· تظهر هنا آخر ${list.length}، والباقي كلهم موجودين: اكتبي الاسم أو الرقم في البحث</span>` : ''}</div><div class="plist">${list.map((c) => `<button class="prow" data-id="${c.id}"><span class="av">${esc(initials(c))}</span><span class="grow"><b>${esc(nameOf(c))}</b> <span class="muted ltr">${esc(phoneShow(c.phone))}</span></span><span class="chip src-${esc(c.source)}">${esc((SOURCES[c.source] || SOURCES.other)[1])} ${esc((SOURCES[c.source] || SOURCES.other)[0])}</span></button>`).join('')}</div>` : '<div class="empty">لا يوجد</div>';
     $$('.prow', el).forEach((r) => (r.onclick = () => (location.hash = 'patient/' + r.dataset.id)));
   }
   async function pagePatient(el, id) {
