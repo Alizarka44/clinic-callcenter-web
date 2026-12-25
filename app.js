@@ -1221,6 +1221,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
         <label class="row"><input type="checkbox" id="st-bot" ${st.bot_enabled !== 'false' ? 'checked' : ''}> الحجز والرد التلقائي يعمل</label>
         <label class="f">رسالة الترحيب (مريضة جديدة)</label><textarea class="in" id="st-welcome" rows="4">${esc(st.welcome || '')}</textarea>
         <label class="f">الترحيب بالمريضة المسجلة · اكتبي {name} مكان اسمها</label><textarea class="in" id="st-wback" rows="4">${esc(st.welcome_back || '')}</textarea>
+        <label class="f">ملاحظة تظهر للمريضة عند بداية الحجز</label><textarea class="in" id="st-bnote" rows="2" placeholder="ℹ️ مواعيد مندوبي الشركات الطبية (Medical Rep) تؤخذ عن طريق المنسقة حصراً، وأي حجز لهم من هنا يعتبر ملغياً.">${esc(st.booking_note || '')}</textarea>
         <label class="f">سطر أوقات الدوام تحت الترحيب</label><input class="in" id="st-whours" value="${esc(st.welcome_hours || '')}">
         <label class="row"><input type="checkbox" id="st-wlogo" ${st.welcome_logo ? 'checked' : ''}> شعار العيادة فوق رسالة الترحيب</label>
         <div class="grid2"><div><label class="f">اسم العيادة</label><input class="in" id="st-name" value="${esc(st.clinic_name || '')}"></div>
@@ -1316,7 +1317,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     }, 'تم حفظ القواعد');
     $$('[data-ph]', el).forEach((x) => (x.onchange = () => { x.parentElement.className = 'ph-d p' + x.value; }));
     $('#st-save', el).onclick = () => guard(async () => {
-      const rows = { bot_enabled: $('#st-bot', el).checked ? 'true' : 'false', welcome: $('#st-welcome', el).value.trim(), welcome_back: $('#st-wback', el).value.trim(), welcome_hours: $('#st-whours', el).value.trim(), welcome_logo: $('#st-wlogo', el).checked ? LOGO_URL : '', clinic_name: $('#st-name', el).value.trim(), wa_number: normPhone($('#st-wa', el).value),
+      const rows = { bot_enabled: $('#st-bot', el).checked ? 'true' : 'false', welcome: $('#st-welcome', el).value.trim(), welcome_back: $('#st-wback', el).value.trim(), welcome_hours: $('#st-whours', el).value.trim(), booking_note: $('#st-bnote', el).value.trim(), welcome_logo: $('#st-wlogo', el).checked ? LOGO_URL : '', clinic_name: $('#st-name', el).value.trim(), wa_number: normPhone($('#st-wa', el).value),
         address: $('#st-addr', el).value.trim(), location_url: $('#st-loc', el).value.trim(), lead_minutes: String(Number($('#st-lead', el).value) || 0), days_ahead: String(Number($('#st-ahead', el).value) || 14) };
       for (const [key, value] of Object.entries(rows)) await api.upsert('settings', { key, value }, 'key');
       await loadRef(); lastPage = null; render();

@@ -206,7 +206,10 @@ export function createBot(store) {
     const list = await services();
     if (!list.length) return [msgText('الحجز غير متاح حالياً، يرجى التواصل لاحقاً.')];
     if (list.length === 1) return chooseDay({ service: list[0].id });
-    return [msgList('اختاري الخدمة المطلوبة:', 'الخدمات', list.map((x) => ({ id: 's:' + x.id, title: x.name, description: `${priceText(x)} · ${x.duration_min} دقيقة` })), 'الخدمات')];
+    const st0 = await store.settings();
+    // shown before every booking; '-' hides it
+    const repNote = st0.booking_note === '-' ? '' : (st0.booking_note || 'ℹ️ مواعيد مندوبي الشركات الطبية (Medical Rep) تؤخذ عن طريق المنسقة حصراً، وأي حجز لهم من هنا يعتبر ملغياً.');
+    return [msgList('اختاري الخدمة المطلوبة:' + (repNote ? '\n\n' + repNote : ''), 'الخدمات', list.map((x) => ({ id: 's:' + x.id, title: x.name, description: `${priceText(x)} · ${x.duration_min} دقيقة` })), 'الخدمات')];
   }
 
   async function ctxSlots(st, fromDay, toDay) {
