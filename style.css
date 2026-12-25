@@ -726,3 +726,11 @@ textarea.in { width: 100%; resize: vertical; font: inherit; line-height: 1.6; }
 #bk-alert .bk-go b { font-size: 15px; } #bk-alert .bk-go span { font-size: 13px; opacity: .92; }
 #bk-alert .bk-x { padding: 0 14px; font-size: 16px; background: rgba(255, 255, 255, .12); }
 @keyframes bkin { from { transform: translateY(-120%); } to { transform: none; } }
+
+/* v4.7: close or open a time straight from the squares */
+.lkm { width: 100%; margin: 4px 0 10px; font: inherit; font-weight: 700; font-size: 15px; padding: 12px; border-radius: 14px; border: 1.5px solid #cbd5e1; background: #fff; color: #1f2937; cursor: pointer; }
+.lkm.on { display: flex; align-items: center; gap: 10px; background: #1f2937; color: #fff; border-color: #1f2937; cursor: default; font-size: 13.5px; font-weight: 600; text-align: start; }
+.lkm.on span { flex: 1; } .lkm.on button { font: inherit; font-weight: 800; background: #34d399; color: #064e3b; border: 0; border-radius: 10px; padding: 8px 14px; cursor: pointer; white-space: nowrap; }
+.sq-grid.locking .sq.free { border-style: dashed; border-color: #374151; background: #f8fafc; color: #374151; }
+.sq-grid.locking .sq.free b { font-size: 12px; }
+.sq.busy { opacity: .6; }

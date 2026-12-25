@@ -280,9 +280,9 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
         const nm = String(nameOf(a.contacts)).trim().split(/\s+/), fn = nm[0] || '', ln = nm.length > 1 ? nm[nm.length - 1] : '';
         const txt = first ? (alone && ln ? `<b>${esc(fn)}</b><b>${esc(ln)}</b>` : `<b>${esc(fn)}</b>`) : second && ln ? `<b>${esc(ln)}</b>` : '<b>…</b>';
         return `<button class="sq book st-${a.status} ${first ? '' : 'cont'} ${alone && ln ? 'two' : ''}" data-more-a="${a.id}" title="${esc(nameOf(a.contacts))}" style="--c:${svcColor(a.service_id)}">${first && sqMark[a.status] ? `<u>${sqMark[a.status]}</u>` : ''}<i>${sqTime(t)}</i>${txt}</button>`; }
-      if (shutAt(t)) return `<button class="sq shut" data-lock><i>${sqTime(t)}</i><b>🔒</b></button>`;
+      if (shutAt(t)) return `<button class="sq shut" data-sqk="${t}"><i>${sqTime(t)}</i><b>🔒</b></button>`;
       if (pastT(t)) return `<button class="sq past" disabled><i>${sqTime(t)}</i><b>·</b></button>`;
-      return `<button class="sq free" data-free="${at(day, hmStr(t))}"><i>${sqTime(t)}</i><b>＋</b></button>`; }).join('')}</div></div>`).join('');
+      return `<button class="sq free" data-free="${at(day, hmStr(t))}" data-sqk="${t}"><i>${sqTime(t)}</i><b>＋</b></button>`; }).join('')}</div></div>`).join('');
     const nBook = slotList.filter((t) => apAt(t)).length, nShut = slotList.filter((t) => !apAt(t) && shutAt(t)).length, nFree = slotList.filter((t) => !apAt(t) && !shutAt(t) && !(day < t0 || (isToday && t < st.nowMin))).length;
     const gridHtml = slotList.length ? `<div class="sq-leg"><span><i class="f"></i>فاضي ${nFree}</span><span><i class="b"></i>محجوز ${nBook}</span><span><i class="s"></i>مغلق ${nShut}</span></div><div class="sq-leg sq-leg2"><span><u class="d">✓</u>حضرت ${live.filter((a) => a.status === 'done').length}</span><span><u class="n">✕</u>لم تحضر ${live.filter((a) => a.status === 'no_show').length}</span><span><u class="p">⏳</u>أجّلت ${postponed.length}</span></div><div class="sq-grid">${grid}</div>` : '';
     let nowDone = !isToday || st.closed;
@@ -310,6 +310,9 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
       <div class="m-days" id="m-days">${days.map((d) => { const x = stats[d]; return `<button data-day="${d}" class="${d === day ? 'on' : ''} ${d === t0 ? 'today' : ''} ${x.closed ? 'off' : ''}"><small>${d === t0 ? 'اليوم' : esc(fWk.format(new Date(at(d, '12:00'))))}</small><b>${fDn.format(new Date(at(d, '12:00')))}</b><span class="m-n ${x.live.length ? '' : 'z'}">${x.closed ? '🌿' : x.live.length || '·'}</span><i style="--f:${x.fill}%"></i></button>`; }).join('')}
         <label class="m-cal" aria-label="اختيار يوم">📆<input type="date" id="td-date" value="${day}"></label>
         ${day >= t0 ? '<button class="m-cal m-lock" data-lock aria-label="إغلاق وقت">🔒</button>' : ''}</div>
+      ${gridOn && slotList.length && day >= t0 ? (S.lockMode
+        ? '<div class="lkm on"><span>🔒 اضغطي على أي وقت: الفاضي ينقفل، والمقفول ينفتح</span><button id="lkm-off">تم ✓</button></div>'
+        : '<button class="lkm" id="lkm-on">🔒 قفل أو فتح أوقات</button>') : ''}
       <div class="m-vsw" id="m-vsw"><button data-mv="grid" class="${gridOn ? 'on' : ''}">▦ مربعات</button><button data-mv="list" class="${gridOn ? '' : 'on'}">☰ قائمة</button></div>
       ${gridOn && slotList.length ? gridHtml : ''}
       <div class="m-list" ${gridOn && slotList.length ? 'hidden' : ''}>${rows || ''}${!items.length ? `<div class="m-empty">${st.closed ? '🌿<b>يوم إجازة</b>' : day < t0 ? '<b>ما كان فيه مواعيد</b>' : '🌸<b>اليوم فاضي</b><small>اضغطي ＋ لإضافة موعد</small>'}</div>` : ''}</div>
@@ -320,8 +323,13 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     $$('[data-day]', el).forEach((b) => (b.onclick = () => go(b.dataset.day)));
     const on = $('#m-days .on', el); if (on) { const box = $('#m-days', el); box.scrollLeft = on.offsetLeft - (box.clientWidth - on.offsetWidth) / 2; }
     $('#td-date', el).onchange = (e) => e.target.value && go(e.target.value);
-    $$('[data-free]', el).forEach((b) => (b.onclick = () => addAppt({ day, time: b.dataset.free })));
+    $$('[data-free]', el).forEach((b) => (b.onclick = () => (S.lockMode && b.dataset.sqk ? sqToggle(day, +b.dataset.sqk, b) : addAppt({ day, time: b.dataset.free }))));
     $$('[data-lock]', el).forEach((b) => (b.onclick = () => lockForm(day)));
+    // a closed square opens with one tap, straight from the board
+    $$('.sq.shut', el).forEach((b) => (b.onclick = () => sqToggle(day, +b.dataset.sqk, b)));
+    const lo = $('#lkm-on', el); if (lo) lo.onclick = () => { S.lockMode = true; render(); };
+    const lf = $('#lkm-off', el); if (lf) lf.onclick = () => { S.lockMode = false; render(); };
+    if (S.lockMode) $('.sq-grid', el)?.classList.add('locking');
     $$('#m-vsw button', el).forEach((b) => (b.onclick = () => { S.mview = b.dataset.mv; pageToday(el); }));
     $$('[data-done]', el).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); setStatus(list.find((a) => a.id === b.dataset.done), 'done'); }));
     $$('[data-more-a]', el).forEach((b) => (b.onclick = () => apptMenu(list.find((a) => a.id === b.dataset.moreA))));
@@ -629,6 +637,27 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
       const rb = $('[data-a="booked"]', m);
       if (rb) rb.onclick = () => guard(async () => { await api.update('appointments', a.id, { status: 'booked', cancelled_by: null, cancelled_at: null }); close(); render(); });
     });
+  }
+
+  // one tap on a square of the day board: a free time gets closed, a closed one opens (keeps the rest of a longer closed range)
+  let sqBusy = false;
+  async function sqToggle(day, min, btn) {
+    if (sqBusy) return; sqBusy = true;
+    const step = Number(S.settings.slot_step) || 30, ms = (x) => new Date(x).getTime();
+    const a = at(day, hmStr(min)), z = at(day, hmStr(min + step));
+    const wasShut = btn.classList.contains('shut');
+    btn.classList.toggle('shut', !wasShut); btn.classList.toggle('free', wasShut); btn.classList.add('busy');
+    try {
+      const bl = await api.rows('blocks', { lt: { starts_at: z }, gt: { ends_at: a } });
+      const b = bl.find((x) => ms(x.starts_at) <= ms(a) && ms(x.ends_at) >= ms(z));
+      if (b) {
+        await api.remove('blocks', b.id);
+        if (ms(b.starts_at) < ms(a)) await api.insert('blocks', { starts_at: b.starts_at, ends_at: a, reason: b.reason || null });
+        if (ms(b.ends_at) > ms(z)) await api.insert('blocks', { starts_at: z, ends_at: b.ends_at, reason: b.reason || null });
+        toast('انفتح الوقت 🔓');
+      } else if (!wasShut) { await api.insert('blocks', { starts_at: a, ends_at: z, reason: null }); toast('انقفل الوقت 🔒'); }
+    } catch (e) { console.error(e); toast('ما تم الحفظ: ' + errText(e), true); }
+    sqBusy = false; render();
   }
 
   // ---------- close times by hand (coordinator or doctor): nobody can book them, not even the WhatsApp assistant ----------
