@@ -1497,12 +1497,49 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     unsub = api.subscribe(() => { clearTimeout(t); t = setTimeout(onLive, 300); });
     clearInterval(poll); poll = setInterval(onLive, api.mode === 'live' ? 15000 : 60000);
     setTimeout(autoSyncPhonebook, 3000);
+    checkNewBookings();
+    // one tap anywhere lets the browser show a notification for new bookings while the app is in the background
+    document.addEventListener('click', () => { try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch (_) { /* ignore */ } }, { once: true });
     const seen = localStorage.getItem('seenBuild');
     if (BUILD && seen && seen !== BUILD) setTimeout(() => toast(`✨ تم تحديث التطبيق تلقائياً · ${BUILD}`), 800);
     if (BUILD) localStorage.setItem('seenBuild', BUILD);
   }
+  // ---------- alert when a patient books by herself through the WhatsApp assistant ----------
+  function beep() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext; const ac = new AC();
+      [880, 1175].forEach((f, i) => { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; o.connect(g); g.connect(ac.destination);
+        g.gain.setValueAtTime(0.0001, ac.currentTime + i * 0.18); g.gain.exponentialRampToValueAtTime(0.25, ac.currentTime + i * 0.18 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + i * 0.18 + 0.32);
+        o.start(ac.currentTime + i * 0.18); o.stop(ac.currentTime + i * 0.18 + 0.35); });
+      if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+    } catch (_) { /* no sound on this device */ }
+  }
+  let newBk = [], bkBusy = false;
+  function showBk() {
+    let box = $('#bk-alert');
+    if (!newBk.length) { if (box) box.remove(); return; }
+    if (!box) { box = document.createElement('div'); box.id = 'bk-alert'; document.body.appendChild(box); }
+    const a = newBk[newBk.length - 1];
+    box.innerHTML = `<button class="bk-go"><b>🔔 حجز جديد من الواتساب${newBk.length > 1 ? ` (${newBk.length})` : ''}</b><span>${esc(nameOf(a.contacts))} · ${esc(fShort.format(new Date(a.starts_at)))} ${esc(t12(a.starts_at))}${svcOf(a) ? ' · ' + esc(svcOf(a).name) : ''}</span></button><button class="bk-x" aria-label="إغلاق">✕</button>`;
+    $('.bk-go', box).onclick = () => { S.day = ymdOf(a.starts_at); newBk = []; showBk(); if (route().page === 'today') render(); else location.hash = 'today'; };
+    $('.bk-x', box).onclick = () => { newBk = []; showBk(); };
+  }
+  async function checkNewBookings() {
+    if (bkBusy || !S.me) return; bkBusy = true;
+    try {
+      const key = 'bkSeen'; let seen = localStorage.getItem(key);
+      if (!seen) { seen = new Date().toISOString(); localStorage.setItem(key, seen); }
+      const rows = await api.rows('appointments', { select: '*,contacts(*)', eq: { booked_via: 'bot' }, gt: { created_at: seen }, order: ['created_at', true], limit: 20 });
+      const fresh = rows.filter((a) => a.status !== 'cancelled' && new Date(a.created_at) > new Date(seen));
+      if (rows.length) localStorage.setItem(key, rows[rows.length - 1].created_at);
+      if (fresh.length) {
+        newBk.push(...fresh); showBk(); beep();
+        try { if (window.Notification && Notification.permission === 'granted') new Notification('🔔 حجز جديد من الواتساب', { body: `${nameOf(fresh[0].contacts)} · ${fShort.format(new Date(fresh[0].starts_at))} ${t12(fresh[0].starts_at)}`, icon: 'icon-192.png' }); } catch (_) { /* not supported here */ }
+      }
+    } catch (e) { console.warn('bookings check', e); } finally { bkBusy = false; }
+  }
   async function onLive() {
-    updateNeed();
+    updateNeed(); checkNewBookings();
     if ($('.ov')) return;
     const { page } = route();
     if (page === 'inbox') { await loadConvs(); await loadChat(); }

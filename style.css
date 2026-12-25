@@ -718,3 +718,11 @@ textarea.in { width: 100%; resize: vertical; font: inherit; line-height: 1.6; }
 .st3 .btn { padding-inline: 6px; font-size: 14px; white-space: nowrap; }
 .btn.rv { background: #fff7ed; border-color: #fdba74; color: #9a3412; }
 .st3 { flex-wrap: nowrap; gap: 6px; } .st3 .btn { flex: 1 1 0; min-width: 0; }
+
+/* v4.6: alert for a booking made by the patient herself */
+#bk-alert { position: fixed; top: calc(10px + env(safe-area-inset-top)); inset-inline: 10px; z-index: 90; display: flex; align-items: stretch; max-width: 520px; margin-inline: auto; background: linear-gradient(135deg, #065f46, #047857); color: #fff; border-radius: 16px; box-shadow: 0 12px 30px rgba(6, 95, 70, .4); overflow: hidden; animation: bkin .35s ease-out; }
+#bk-alert button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+#bk-alert .bk-go { flex: 1; text-align: start; padding: 11px 14px; display: grid; gap: 2px; }
+#bk-alert .bk-go b { font-size: 15px; } #bk-alert .bk-go span { font-size: 13px; opacity: .92; }
+#bk-alert .bk-x { padding: 0 14px; font-size: 16px; background: rgba(255, 255, 255, .12); }
+@keyframes bkin { from { transform: translateY(-120%); } to { transform: none; } }
