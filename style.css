@@ -629,3 +629,12 @@ details.tip-box summary { cursor: pointer; }
 td.ord { white-space: nowrap; } td.ord .r-btn { display: inline-grid; width: 34px; height: 34px; color: #0f766e; border-color: #99f6e4; margin-inline-end: 4px; } td.ord .r-btn:disabled { opacity: .3; }
 
 .pt-total { margin-bottom: 8px; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 12px; padding: 8px 12px; font-size: 14px; } .pt-total b { font-size: 18px; color: #0f766e; }
+
+/* v3.5 every window has a clear close button that stays in view */
+.m-x { position: sticky; top: 0; z-index: 3; display: grid; place-items: center; width: 40px; height: 40px; margin-inline-start: auto; margin-bottom: -40px; border-radius: 50%; border: 1px solid #e2e8f0; background: #f1f5f9; color: #334155; font-size: 18px; font-weight: 700; cursor: pointer; box-shadow: 0 2px 8px rgba(15,23,42,.12); }
+.m-x:active { background: #e2e8f0; }
+.modal > h2:first-of-type { padding-inline-end: 48px; min-height: 40px; display: flex; align-items: center; }
+@media (max-width: 700px) {
+  .modal { max-height: 88dvh; }
+  .modal .acts { position: sticky; bottom: calc(-18px - env(safe-area-inset-bottom)); background: linear-gradient(180deg, rgba(255,255,255,0), #fff 28%); padding: 14px 0 calc(14px + env(safe-area-inset-bottom)); margin-bottom: calc(-18px - env(safe-area-inset-bottom)); z-index: 2; }
+}

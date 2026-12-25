@@ -78,16 +78,33 @@
     t.textContent = msg; t.className = 'show' + (isErr ? ' err' : '');
     clearTimeout(toastT); toastT = setTimeout(() => (t.className = ''), isErr ? 4500 : 2500);
   }
+  // Every window has a clear ✕, closes on a tap outside, and on the phone's own back button
+  // (one history marker while a window is open; going back past it closes the top window).
+  const modalStack = [];
+  window.addEventListener('popstate', () => {
+    const top = modalStack[modalStack.length - 1];
+    if (top && !(history.state && history.state.modal)) top(true);
+  });
   function modal(html, onMount, cls = '') {
     const ov = document.createElement('div');
     ov.className = 'ov';
-    ov.innerHTML = `<div class="modal ${cls}" role="dialog" aria-modal="true">${html}</div>`;
-    const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); };
+    const x = cls.includes('phone-modal') ? '' : '<button class="m-x" data-close aria-label="إغلاق">✕</button>';
+    ov.innerHTML = `<div class="modal ${cls}" role="dialog" aria-modal="true">${x}${html}</div>`;
+    let closed = false;
+    const close = () => {
+      if (closed) return; closed = true;
+      ov.remove(); document.removeEventListener('keydown', onKey);
+      const i = modalStack.indexOf(close); if (i >= 0) modalStack.splice(i, 1);
+    };
     const onKey = (e) => { if (e.key === 'Escape') close(); };
-    ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); });
+    let downOnOv = false;
+    ov.addEventListener('pointerdown', (e) => { downOnOv = e.target === ov; });
+    ov.addEventListener('click', (e) => { if (e.target === ov && downOnOv) close(); });
     document.addEventListener('keydown', onKey);
     $('#modal-root').appendChild(ov);
-    $$('[data-close]', ov).forEach((b) => b.addEventListener('click', close));
+    modalStack.push(close);
+    try { if (!(history.state && history.state.modal)) history.pushState({ modal: true }, ''); } catch (_) { /* no history */ }
+    $$('[data-close]', ov).forEach((b) => b.addEventListener('click', () => close()));
     if (onMount) onMount(ov.firstElementChild, close);
     return close;
   }
