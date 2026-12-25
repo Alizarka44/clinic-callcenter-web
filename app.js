@@ -134,6 +134,9 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     Object.assign(S, { services: svcs, quick: q, links, hours: hours.map((h) => ({ ...h, open1: hm(h.open1), close1: hm(h.close1), open2: hm(h.open2), close2: hm(h.close2) })) });
   }
   const svc = (id) => S.services.find((s) => s.id === id);
+  // one appointment can hold several services: the first is service_id, the rest are named in notes as "＋ B، C"
+  const XS = '＋ ';
+  const svcOf = (a) => { const s = svc(a.service_id); return s && a.notes && String(a.notes).startsWith(XS) ? { ...s, name: s.name + ' ' + a.notes } : s; };
 
   /** free start times for a day, same rules as the WhatsApp assistant */
   async function freeTimes(day, duration, exceptId) {
@@ -252,7 +255,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
       let pre = '';
       if (!nowDone && it.m > st.nowMin) { nowDone = true; pre = `<div class="m-now"><span>الآن ${esc(minLabel(st.nowMin))}</span></div>`; }
       if (it.g) return `${pre}<button class="m-gap" data-free="${at(day, hmStr(it.g[0]))}"><span class="m-plus">＋</span><span class="grow">فاضي ${esc(minLabel(it.g[0]))} – ${esc(minLabel(it.g[1]))}</span><i>${durTxt(it.g[1] - it.g[0])}</i></button>`;
-      const a = it.a, sv = svc(a.service_id);
+      const a = it.a, sv = svcOf(a);
       return `${pre}<div class="m-ap st-${a.status} ${next && next.id === a.id ? 'next' : ''}" data-more-a="${a.id}" style="--c:${svcColor(a.service_id)}" role="button" tabindex="0">
         <span class="m-t">${tt(a.starts_at)}</span>
         <span class="m-who"><b>${esc(nameOf(a.contacts))}${badges(a)}</b><small><em>${esc(sv ? sv.name : '')}</em> ${priceOf(a)}</small></span>
@@ -345,12 +348,12 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
   function listView(list, closed) {
     if (!list.length) return `<div class="empty">${closed ? 'يوم إجازة 🌿' : 'لا توجد مواعيد في هذا اليوم'}</div>`;
     return `<div class="book">${list.map((a) => {
-      const s = svc(a.service_id); const c = a.contacts || {};
+      const s = svcOf(a); const c = a.contacts || {};
       return `<div class="slot st-${a.status}" data-id="${a.id}">
         <div class="tm">${esc(t12(a.starts_at))}</div>
         <div class="who"><b>${esc(nameOf(c))}</b>${badges(a)}
           <div class="muted">${esc(s ? s.name : '')} · ${priceOf(a)}${a.offer_id ? ' · 🔥 عرض' : ''} · ${srcOf(a)}${a.status === 'confirmed' ? ' · أكّدت الحضور' : ''}</div>
-          ${a.notes ? `<div class="muted">📝 ${esc(a.notes)}</div>` : ''}</div>
+          ${a.notes && !String(a.notes).startsWith(XS) ? `<div class="muted">📝 ${esc(a.notes)}</div>` : ''}</div>
         <div class="st">${['done', 'no_show', 'cancelled'].includes(a.status) ? `<span class="chip st-${a.status}">${APPT[a.status]}</span>`
           : `<button class="btn sm ok" data-done="${a.id}">✅ حضرت</button><button class="btn sm" data-noshow="${a.id}">ما حضرت</button>`}
           <button class="icon-btn" data-more-a="${a.id}" aria-label="خيارات">⋯</button></div>
@@ -453,7 +456,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
       html += `<button class="tl-gap thin" data-free="${at(day, hmStr(gs))}" style="top:${y(gs) + 2}px;height:${hgt}px"><span class="g-plus">＋</span><span class="g-txt">فراغ ${esc(minLabel(gs))} – ${esc(minLabel(ge))}</span><span class="g-dur">${durTxt(ge - gs)}</span></button>`;
     }
     for (const a of st.live) {
-      const s = svc(a.service_id); const sm = minsOf(a.starts_at), em = minsOf(a.ends_at) || 24 * 60; const hgt = Math.min(Math.max((em - sm) * PX - 2, 20), 28);
+      const s = svcOf(a); const sm = minsOf(a.starts_at), em = minsOf(a.ends_at) || 24 * 60; const hgt = Math.min(Math.max((em - sm) * PX - 2, 20), 28);
       const thin = true; const act = ['booked', 'confirmed', 'arrived'].includes(a.status);
       const name = nameOf(a.contacts);
       html += `<div class="tl-a ap st-${a.status} ${thin ? 'thin' : ''}" data-more-a="${a.id}" style="--c:${svcColor(a.service_id)};top:${y(sm) + 1}px;height:${hgt}px" role="button" tabindex="0">
@@ -477,7 +480,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
       const isToday = d === today();
       if (st.closed && !live.length) return `<div class="ag-day off"><div class="ag-h"><div class="ag-date"><b>${isToday ? 'اليوم' : dayName(d)}</b><span>${esc(fShort.format(new Date(at(d, '12:00'))))}</span></div><span class="ag-closed">🌿 مغلق</span></div></div>`;
       const rows = live.map((a) => {
-        const s = svc(a.service_id); const act = ['booked', 'confirmed', 'arrived'].includes(a.status);
+        const s = svcOf(a); const act = ['booked', 'confirmed', 'arrived'].includes(a.status);
         return `<div class="ag-row st-${a.status}" data-more-a="${a.id}" style="--c:${svcColor(a.service_id)}" role="button" tabindex="0">
           <span class="ag-t">${esc(t12(a.starts_at))}</span><i class="ag-dot"></i>
           <span class="ag-who"><b>${esc(nameOf(a.contacts))}</b>${badges(a)}<small>${esc(s ? s.name : '')} · ${srcOf(a)}</small></span>
@@ -519,7 +522,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
   async function setStatus(a, status) {
     await guard(async () => {
       await api.update('appointments', a.id, { status });
-      const s = svc(a.service_id);
+      const s = svcOf(a);
       if (status === 'done' && s && s.aftercare && windowOpen(a.contacts)) {
         if (await ask('تعليمات ما بعد الجلسة', `ترسلين تعليمات "${esc(s.name)}" لـ ${esc(nameOf(a.contacts))} على الواتساب؟<br><span class="muted">${esc(s.aftercare)}</span>`, 'إرسال')) {
           await api.fn('wa-send', { contact_id: a.contact_id, text: `تعليمات ما بعد جلسة ${s.name} 🌸\n${s.aftercare}` });
@@ -532,7 +535,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
   function apptMenu(a) {
     const c = a.contacts || {};
     modal(`<h2>${esc(nameOf(c))}</h2>
-      <p class="muted">${esc(fDate.format(new Date(a.starts_at)))} · ${esc(t12(a.starts_at))}<br>${esc((svc(a.service_id) || {}).name || '')} · <span class="ltr">${esc(phoneShow(c.phone))}</span></p>
+      <p class="muted">${esc(fDate.format(new Date(a.starts_at)))} · ${esc(t12(a.starts_at))}<br>${esc((svcOf(a) || {}).name || '')} · <span class="ltr">${esc(phoneShow(c.phone))}</span></p>
       <div class="menu-list">
         ${['booked', 'confirmed', 'arrived'].includes(a.status) ? '<div class="row"><button class="btn ok grow" data-a="done">✅ حضرت</button><button class="btn grow" data-a="noshow">ما حضرت</button></div>' : ''}
         <button class="btn" data-a="chat">💬 فتح المحادثة</button>
@@ -575,9 +578,10 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
         <div id="ad-chosen" hidden></div>
         <div id="ad-new" hidden><div class="grid2"><div><label class="f">الجوال</label><input class="in ltr" id="ad-phone" inputmode="tel" placeholder="05xxxxxxxx" style="width:100%"></div>
           <div><label class="f">الاسم</label><input class="in" id="ad-name"></div></div><div id="ad-found" class="muted"></div></div>`}
-      ${!appt ? `<label class="f">طريقة الحجز</label><div class="chips" id="ad-ch">${Object.entries(CHANNELS).map(([k, l]) => `<button class="chip ${k === 'call' ? 'on' : ''}" data-ch="${k}">${l}</button>`).join('')}</div>` : ''}
-      <label class="f">الخدمة</label>
+      ${!appt ? `<label class="f">طريقة الحجز</label><div class="chips" id="ad-ch">${[['whatsapp', CHANNELS.whatsapp]].map(([k, l]) => `<button class="chip on" data-ch="${k}">${l}</button>`).join('')}</div>` : ''}
+      <label class="f">الخدمة <span class="muted">(تقدرين تختارين أكثر من خدمة، حتى 5)</span></label>
       <div class="chips" id="ad-svc">${services.map((s) => `<button class="chip" data-s="${s.id}">${esc(s.name)}</button>`).join('')}</div>
+      <div class="muted" id="ad-sum" style="font-size:13px;margin-top:4px"></div>
       <label class="f">اليوم</label>
       <div class="chips" id="ad-dq">${Array.from({ length: 5 }, (_, i) => addDays(today(), i)).map((d) => `<button class="chip" data-dq="${d}">${esc(dayName(d))}</button>`).join('')}</div>
       <div class="row"><input type="date" class="in" id="ad-day" value="${day || today()}" style="width:auto"><span class="muted" id="ad-dayname"></span></div>
@@ -586,7 +590,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
       ${!appt ? '<label class="row" style="margin-top:12px;font-size:14px"><input type="checkbox" id="ad-wa" checked> إرسال تأكيد الحجز على الواتساب</label>' : ''}
       <div class="acts"><button class="btn pri" id="ad-ok">${appt ? 'حفظ' : 'حجز'}</button><button class="btn" data-close>إلغاء</button></div>`,
     (m, close) => {
-      let sid = appt ? appt.service_id : null; let found = contact; let channel = 'call';
+      let sid = appt ? appt.service_id : null; let found = contact; let channel = 'whatsapp';
       $$('#ad-ch .chip', m).forEach((b) => (b.onclick = () => { channel = b.dataset.ch; $$('#ad-ch .chip', m).forEach((x) => x.classList.toggle('on', x === b)); }));
       const q = $('#ad-q', m);
       const choose = (c) => {
@@ -611,12 +615,27 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
         $('#ad-newbtn', m).onclick = () => { $('#ad-pick', m).hidden = true; $('#ad-new', m).hidden = false; const v = q.value.trim(); if (/\d{4,}/.test(v)) $('#ad-phone', m).value = v; else $('#ad-name', m).value = v; $('#ad-phone', m).focus(); };
         setTimeout(() => q.focus(), 50);
       }
-      const pickSvc = (id) => { sid = id; $$('#ad-svc .chip', m).forEach((x) => x.classList.toggle('on', x.dataset.s === id)); loadTimes(); };
+      let sids = sid ? [sid] : [];
+      if (appt && appt.notes && String(appt.notes).startsWith(XS)) String(appt.notes).slice(XS.length).split('، ').forEach((n) => { const x = services.find((y) => y.name === n.trim()); if (x && !sids.includes(x.id)) sids.push(x.id); });
+      const chosen = () => sids.map(svc).filter(Boolean);
+      const totalMin = () => chosen().reduce((t, x) => t + x.duration_min, 0);
+      const pickSvc = (id) => {
+        if (sids.includes(id)) sids = sids.filter((x) => x !== id);
+        else if (sids.length >= 5) return toast('أقصى عدد 5 خدمات في الموعد الواحد', true);
+        else sids.push(id);
+        sid = sids[0] || null; picked = appt && sids.length ? picked : null;
+        paintSvc(); loadTimes();
+      };
+      const paintSvc = () => {
+        $$('#ad-svc .chip', m).forEach((x) => x.classList.toggle('on', sids.includes(x.dataset.s)));
+        const c = chosen(); const fixed = c.every((x) => x.price_mode !== 'after');
+        $('#ad-sum', m).textContent = c.length > 1 ? `${c.length} خدمات · ${totalMin()} دقيقة${fixed ? ' · ' + money(c.reduce((t, x) => t + Number(x.price || 0), 0)) : ''}` : '';
+      };
       async function loadTimes() {
         const d = $('#ad-day', m).value; $('#ad-dayname', m).textContent = d ? dayName(d) : '';
         const s = svc(sid); const box = $('#ad-times', m);
         if (!s || !d) { box.innerHTML = '<span class="muted">اختاري الخدمة أولاً</span>'; return; }
-        const times = await freeTimes(d, s.duration_min, appt && appt.id);
+        const times = await freeTimes(d, totalMin(), appt && appt.id);
         if (picked && ymdOf(picked) === d && !times.some((t) => t.getTime() === new Date(picked).getTime())) times.unshift(new Date(picked));
         box.innerHTML = times.length ? times.map((t) => `<button class="chip ${picked && new Date(picked).getTime() === t.getTime() ? 'on' : ''}" data-t="${t.toISOString()}">${esc(t12(t))}</button>`).join('') : '<span class="muted">لا توجد أوقات فاضية في هذا اليوم</span>';
         $$('[data-t]', box).forEach((b) => (b.onclick = () => { picked = b.dataset.t; $$('[data-t]', box).forEach((x) => x.classList.toggle('on', x === b)); }));
@@ -646,14 +665,19 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
           if (!/^[0-9]{8,15}$/.test(p)) return toast('رقم الجوال غير صحيح', true);
           c = (await api.rows('contacts', { eq: { phone: p } }))[0] || await api.insert('contacts', { phone: p, name: $('#ad-name', m).value.trim() || null, source: 'walkin' });
         }
-        const starts = new Date(picked).toISOString(), ends = new Date(new Date(picked).getTime() + s.duration_min * 60000).toISOString();
-        if (appt) await api.update('appointments', appt.id, { service_id: s.id, starts_at: starts, ends_at: ends, price: appt.price ?? s.price });
-        else await api.insert('appointments', { contact_id: c.id, service_id: s.id, starts_at: starts, ends_at: ends, price: s.price_mode === 'after' ? null : s.price, booked_via: 'manual', channel, created_by: S.me.id });
+        const all = chosen(); const extra = all.slice(1);
+        const starts = new Date(picked).toISOString(), ends = new Date(new Date(picked).getTime() + totalMin() * 60000).toISOString();
+        const sum = all.some((x) => x.price_mode === 'after') ? null : all.reduce((t, x) => t + Number(x.price || 0), 0);
+        const keep = appt && appt.notes && !String(appt.notes).startsWith(XS) ? appt.notes : null; // a real note is never overwritten
+        const notes = extra.length && !keep ? XS + extra.map((x) => x.name).join('، ') : keep;
+        const same = appt && appt.service_id === s.id && (appt.notes || null) === notes;
+        if (appt) await api.update('appointments', appt.id, { service_id: s.id, starts_at: starts, ends_at: ends, price: same ? (appt.price ?? sum) : sum, notes });
+        else await api.insert('appointments', { contact_id: c.id, service_id: s.id, starts_at: starts, ends_at: ends, price: sum, notes, booked_via: 'manual', channel, created_by: S.me.id });
         close();
         toast(appt ? 'تم تغيير الوقت' : 'تم الحجز ✅');
         const notify = appt || ($('#ad-wa', m) && $('#ad-wa', m).checked);
         if (notify) {
-          const text = `${appt ? 'تم تغيير موعدك' : 'تم حجز موعدك'} ✅\n💆‍♀️ ${s.name}\n📅 ${fDate.format(new Date(starts))}\n⏰ ${t12(starts)}${S.settings.location_url ? '\n📍 ' + S.settings.location_url : ''}`;
+          const text = `${appt ? 'تم تغيير موعدك' : 'تم حجز موعدك'} ✅\n💆‍♀️ ${all.map((x) => x.name).join(' + ')}\n📅 ${fDate.format(new Date(starts))}\n⏰ ${t12(starts)}${S.settings.location_url ? '\n📍 ' + S.settings.location_url : ''}`;
           api.fn('wa-send', { contact_id: c.id, text }).catch((e) => { if (e.code !== 'WINDOW_CLOSED') toast('تم الحجز، لكن لم تُرسل رسالة التأكيد: ' + errText(e), true); });
         }
         S.day = ymdOf(starts);
