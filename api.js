@@ -407,7 +407,7 @@
           db.contacts.push(c);
         }
         addMsg({ contact_id: c.id, direction: 'in', type: input.id ? 'interactive' : 'text', body: shown || input.text || '' });
-        const { createBot } = await import('./bot.js');
+        const { createBot } = await import('./bot.js?v=' + (window.CLINIC_V || ''));
         const contact = { ...c };
         const replies = await createBot(botStore(contact)).handle(contact, input);
         replies.forEach((r) => addMsg({ contact_id: c.id, direction: 'out', type: 'bot', body: r.preview, status: 'read' }));

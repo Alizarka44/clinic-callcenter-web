@@ -8,7 +8,19 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
   const isLive = !!(cfg.supabaseUrl && cfg.supabaseKey);
   const api = isLive ? window.ClinicApi.SupaApi({ url: cfg.supabaseUrl, key: cfg.supabaseKey }) : window.ClinicApi.DemoApi();
   window.__api = api; // tests / debugging
-  let Bot = null; const bot = async () => (Bot = Bot || await import('./bot.js'));
+  let Bot = null; const bot = async () => (Bot = Bot || await import('./bot.js?v=' + (window.CLINIC_V || '')));
+  // a newer version on the server? reload quietly when the app comes back to the front (never while a window is open)
+  let verAt = 0;
+  async function checkVersion() {
+    if (Date.now() - verAt < 60000 || !navigator.onLine) return; verAt = Date.now();
+    try {
+      const t = await (await fetch('version.js?t=' + Date.now(), { cache: 'no-store' })).text();
+      const m = t.match(/CLINIC_BUILD\s*=\s*'(\d+)'/);
+      if (m && window.CLINIC_BUILD && m[1] > String(window.CLINIC_BUILD) && !document.querySelector('#modal-root .ov')) location.reload();
+    } catch (_) { /* offline: keep working */ }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
+  window.addEventListener('hashchange', checkVersion);
 
   // ------------------------------------------------------------------ constants
   const SOURCES = {
@@ -248,12 +260,14 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     const income = live.filter((a) => a.status !== 'no_show').reduce((t, a) => t + Number(a.price || 0), 0);
     const next = isToday ? live.find((a) => open(a) && (minsOf(a.ends_at) || 1440) > st.nowMin) : null;
     const step = Number(S.settings.slot_step) || 30;
-    const items = [...live.map((a) => ({ m: minsOf(a.starts_at), a })), ...st.gaps.filter(([g0, g1]) => g1 - g0 >= step).map((g) => ({ m: g[0], g }))].sort((x, y) => x.m - y.m || (x.g ? 1 : -1));
+    const lockRows = st.shifts.flatMap(([o, c]) => st.blk.map(([x0, x1]) => [Math.max(x0, o), Math.min(x1, c)]).filter(([x0, x1]) => x1 > x0));
+    const items = [...live.map((a) => ({ m: minsOf(a.starts_at), a })), ...lockRows.map((k) => ({ m: k[0], k })), ...st.gaps.filter(([g0, g1]) => g1 - g0 >= step).map((g) => ({ m: g[0], g }))].sort((x, y) => x.m - y.m || (x.g ? 1 : -1));
     let nowDone = !isToday || st.closed;
     const tt = (iso) => { const [h, ap] = t12(iso).split(' '); return `<b>${esc(h)}</b><small>${esc(ap || '')}</small>`; };
     const rows = items.map((it) => {
       let pre = '';
       if (!nowDone && it.m > st.nowMin) { nowDone = true; pre = `<div class="m-now"><span>الآن ${esc(minLabel(st.nowMin))}</span></div>`; }
+      if (it.k) return `${pre}<button class="m-gap m-locked" data-lock><span class="m-plus">🔒</span><span class="grow">مغلق ${esc(minLabel(it.k[0]))} – ${esc(minLabel(it.k[1]))}</span><i>اضغطي للفتح</i></button>`;
       if (it.g) return `${pre}<button class="m-gap" data-free="${at(day, hmStr(it.g[0]))}"><span class="m-plus">＋</span><span class="grow">فاضي ${esc(minLabel(it.g[0]))} – ${esc(minLabel(it.g[1]))}</span><i>${durTxt(it.g[1] - it.g[0])}</i></button>`;
       const a = it.a, sv = svcOf(a);
       return `${pre}<div class="m-ap st-${a.status} ${next && next.id === a.id ? 'next' : ''}" data-more-a="${a.id}" style="--c:${svcColor(a.service_id)}" role="button" tabindex="0">
@@ -271,7 +285,8 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
           <div class="${unconf ? 'warn' : ''}"><b>${unconf ? unconf : (income ? Number(income).toLocaleString('en-US') : '0')}</b><small>${unconf ? 'لم تؤكد' : 'ر.س'}</small></div></div>
       </div>
       <div class="m-days" id="m-days">${days.map((d) => { const x = stats[d]; return `<button data-day="${d}" class="${d === day ? 'on' : ''} ${d === t0 ? 'today' : ''} ${x.closed ? 'off' : ''}"><small>${d === t0 ? 'اليوم' : esc(fWk.format(new Date(at(d, '12:00'))))}</small><b>${fDn.format(new Date(at(d, '12:00')))}</b><span class="m-n ${x.live.length ? '' : 'z'}">${x.closed ? '🌿' : x.live.length || '·'}</span><i style="--f:${x.fill}%"></i></button>`; }).join('')}
-        <label class="m-cal" aria-label="اختيار يوم">📆<input type="date" id="td-date" value="${day}"></label></div>
+        <label class="m-cal" aria-label="اختيار يوم">📆<input type="date" id="td-date" value="${day}"></label>
+        ${day >= t0 ? '<button class="m-cal m-lock" data-lock aria-label="إغلاق وقت">🔒</button>' : ''}</div>
       <div class="m-list">${rows || ''}${!items.length ? `<div class="m-empty">${st.closed ? '🌿<b>يوم إجازة</b>' : day < t0 ? '<b>ما كان فيه مواعيد</b>' : '🌸<b>اليوم فاضي</b><small>اضغطي ＋ لإضافة موعد</small>'}</div>` : ''}</div>
       ${of(day).some((a) => a.status === 'cancelled') ? `<div class="m-cxl">ملغية: ${of(day).filter((a) => a.status === 'cancelled').map((a) => `${esc(t12(a.starts_at))} ${esc(nameOf(a.contacts))}`).join(' · ')}</div>` : ''}
 </div>`;
@@ -280,6 +295,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     const on = $('#m-days .on', el); if (on) { const box = $('#m-days', el); box.scrollLeft = on.offsetLeft - (box.clientWidth - on.offsetWidth) / 2; }
     $('#td-date', el).onchange = (e) => e.target.value && go(e.target.value);
     $$('[data-free]', el).forEach((b) => (b.onclick = () => addAppt({ day, time: b.dataset.free })));
+    $$('[data-lock]', el).forEach((b) => (b.onclick = () => lockForm(day)));
     $$('[data-done]', el).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); setStatus(list.find((a) => a.id === b.dataset.done), 'done'); }));
     $$('[data-more-a]', el).forEach((b) => (b.onclick = () => apptMenu(list.find((a) => a.id === b.dataset.moreA))));
   }
@@ -309,10 +325,10 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
       <div class="day-strip">${strip.map((d) => `<button data-day="${d}" class="${d === day ? 'on' : ''}"><b>${dayName(d)}</b><span>${esc(fShort.format(new Date(at(d, '12:00'))))}</span></button>`).join('')}
         <input type="date" class="in" id="td-date" value="${day}" aria-label="اختيار يوم"></div>
       ${agenda ? `<div class="today-h"><div><h1>📒 الأجندة</h1><div class="muted">${list.filter((a) => a.status !== 'cancelled').length} موعد في الأسبوعين الجايين${waitN ? ` · 🔔 ${waitN} بانتظار وقت أقرب` : ''}</div></div>
-        <button class="btn pri big" id="td-add">＋ موعد</button></div>` : view === 'list' ? `<div class="today-h">
+        <button class="btn big" data-lock>🔒 إغلاق وقت</button><button class="btn pri big" id="td-add">＋ موعد</button></div>` : view === 'list' ? `<div class="today-h">
         <div><h1>${esc(fDate.format(new Date(at(day, '12:00'))))}</h1>
           <div class="muted">${closed ? '🚪 العيادة مغلقة في هذا اليوم' : `${liveA.length} موعد${viaBot ? ` · ${viaBot} حجزن من الواتساب تلقائياً` : ''}${income ? ` · ${money(income)}` : ''}`}${waitN ? ` · 🔔 ${waitN} بانتظار وقت أقرب` : ''}</div></div>
-        <button class="btn pri big" id="td-add">＋ موعد</button>
+        <button class="btn big" data-lock>🔒 إغلاق وقت</button><button class="btn pri big" id="td-add">＋ موعد</button>
       </div>` : heroCard(day, week, list, dayList, blocks, { income, viaBot, waitN, closed })}
       <div class="tabs view-tabs" id="td-view">${[['agenda', '📒 أجندة'], ['board', '◧ لوحة اليوم'], ['week', '▦ الأسبوع'], ['list', '☰ قائمة']].map(([k, l]) => `<button data-v="${k}" class="${view === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div id="td-body"></div>
@@ -332,6 +348,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     $$('#td-view button', el).forEach((b) => (b.onclick = () => { S.view = b.dataset.v; pageToday(el); }));
     $('#td-date', el).onchange = (e) => e.target.value && go(e.target.value);
     $('#td-add', el).onclick = () => addAppt({ day });
+    $$('[data-lock]', el).forEach((b) => (b.onclick = () => lockForm(day)));
     $$('[data-free]', el).forEach((b) => (b.onclick = () => addAppt({ day: ymdOf(b.dataset.free), time: b.dataset.free })));
     $$('[data-done]', el).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); setStatus(list.find((a) => a.id === b.dataset.done), 'done'); }));
     $$('[data-noshow]', el).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); setStatus(list.find((a) => a.id === b.dataset.noshow), 'no_show'); }));
@@ -424,7 +441,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
           <h1>${esc(fShort.format(new Date(at(day, '12:00'))))} – ${esc(fShort.format(new Date(at(addDays(day, 6), '12:00'))))}</h1>
           <div class="hero-sub">${live.length} موعد${x.waitN ? ` · 🔔 ${x.waitN} بانتظار وقت أقرب` : ''}</div></div>
           ${ring(open ? Math.round((booked / open) * 100) : 0, 'امتلاء الأسبوع')}
-          <button class="btn hero-add" id="td-add">＋ موعد</button></div>
+          <button class="btn hero-add hero-lock" data-lock>🔒 إغلاق وقت</button><button class="btn hero-add" id="td-add">＋ موعد</button></div>
         <div class="kpis2">${kpi('📅', live.length, 'موعد')}${kpi('💰', money(inc), 'الدخل المتوقع')}${kpi('⏳', durTxt(Math.max(0, open - booked)), 'وقت فاضي')}${kpi('🌙', light, 'أيام خفيفة', light ? 'warn' : '')}</div></div>`;
     }
     const st = dayStats(day, dayList, blocks);
@@ -435,7 +452,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
         <h1>${esc(fDate.format(new Date(at(day, '12:00'))))}</h1>
         <div class="hero-sub">${x.closed ? '🚪 العيادة مغلقة في هذا اليوم' : `${st.live.length} موعد${x.viaBot ? ` · ${x.viaBot} حجزن من الواتساب تلقائياً 🤖` : ''}`}${x.waitN ? ` · 🔔 ${x.waitN} بانتظار وقت أقرب` : ''}</div></div>
         ${ring(st.fill, 'امتلاء')}
-        <button class="btn hero-add" id="td-add">＋ موعد</button></div>
+        <button class="btn hero-add hero-lock" data-lock>🔒 إغلاق وقت</button><button class="btn hero-add" id="td-add">＋ موعد</button></div>
       <div class="kpis2">${kpi('📅', st.live.length, 'موعد')}${kpi('✅', done, 'حضرت')}${kpi('⏱️', left, 'باقي')}${kpi('💰', money(x.income), 'الدخل المتوقع')}${kpi('🟢', durTxt(st.freeMin), 'وقت فاضي', st.freeMin >= 60 ? 'warn' : '')}${kpi('❔', unconf, 'لم تؤكد', unconf ? 'warn' : '')}</div>
       ${st.closed && !st.live.length ? '' : ribbon(day, st, dayList)}</div>`;
   }
@@ -563,6 +580,55 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
       const rb = $('[data-a="booked"]', m);
       if (rb) rb.onclick = () => guard(async () => { await api.update('appointments', a.id, { status: 'booked', cancelled_by: null, cancelled_at: null }); close(); render(); });
     });
+  }
+
+  // ---------- close times by hand (coordinator or doctor): nobody can book them, not even the WhatsApp assistant ----------
+  async function lockForm(day0) {
+    let day = day0 < today() ? today() : day0;
+    const hm = (min) => hmStr(min);
+    const m = modal(`<h2>🔒 إغلاق وقت</h2>
+      <p class="muted">الوقت المغلق ما ينحجز فيه، لا من التطبيق ولا من الواتساب. المواعيد المحجوزة فيه تبقى كما هي.</p>
+      <label class="f">اليوم</label>
+      <div class="chips" id="lk-dq">${Array.from({ length: 5 }, (_, i) => addDays(today(), i)).map((d) => `<button class="chip" data-d="${d}">${esc(dayName(d))}</button>`).join('')}</div>
+      <div class="row"><input type="date" class="in" id="lk-day" value="${day}" min="${today()}" style="width:auto"><span class="muted" id="lk-dn"></span></div>
+      <label class="f">الوقت</label>
+      <div class="chips" id="lk-q"></div>
+      <div class="grid2"><div><label class="f">من</label><input type="time" class="in" id="lk-f"></div><div><label class="f">إلى</label><input type="time" class="in" id="lk-t"></div></div>
+      <label class="f">السبب (اختياري، لكم فقط)</label><input class="in" id="lk-r" placeholder="مثلاً: حالة خاصة، اجتماع">
+      <div id="lk-list"></div>
+      <div class="acts"><button class="btn pri" id="lk-ok">🔒 إغلاق</button><button class="btn" data-close>رجوع</button></div>`,
+    (mm, close) => {
+      const shiftsOf = (d) => { const h = S.hours.find((x) => x.dow === new Date(at(d, '12:00')).getUTCDay() && x.active); return h ? [[h.open1, h.close1], [h.open2, h.close2]].filter(([o, c]) => o && c) : []; };
+      const toMin = (v) => { const [h, mi] = String(v).split(':').map(Number); return h * 60 + mi; };
+      async function paint() {
+        day = $('#lk-day', mm).value || day;
+        $('#lk-dn', mm).textContent = dayName(day);
+        $$('#lk-dq .chip', mm).forEach((x) => x.classList.toggle('on', x.dataset.d === day));
+        const sh = shiftsOf(day); const o = sh.length ? toMin(sh[0][0]) : 16 * 60, c = sh.length ? toMin(sh[sh.length - 1][1]) : 21 * 60;
+        const q = [['اليوم كامل', o, c]];
+        for (let t = Math.ceil((o + 60) / 60) * 60; t < c; t += 60) q.push([`من ${minLabel(t)} لآخر الدوام`, t, c]);
+        $('#lk-q', mm).innerHTML = q.slice(0, 6).map(([l, x0, x1]) => `<button class="chip" data-x0="${x0}" data-x1="${x1}">${esc(l)}</button>`).join('');
+        $$('#lk-q .chip', mm).forEach((x) => (x.onclick = () => { $('#lk-f', mm).value = hm(+x.dataset.x0); $('#lk-t', mm).value = hm(+x.dataset.x1); $$('#lk-q .chip', mm).forEach((y) => y.classList.toggle('on', y === x)); }));
+        if (!$('#lk-f', mm).value) { $('#lk-f', mm).value = hm(Math.max(o, c - 60)); $('#lk-t', mm).value = hm(c); }
+        const bl = await api.rows('blocks', { lt: { starts_at: dayStart(addDays(day, 1)) }, gt: { ends_at: dayStart(day) }, order: ['starts_at'] });
+        const lab = (b) => { const whole = new Date(b.starts_at) <= new Date(dayStart(day)) && new Date(b.ends_at) >= new Date(dayStart(addDays(day, 1))); return whole ? 'اليوم كامل (إجازة)' : `${t12(b.starts_at)} – ${t12(b.ends_at)}`; };
+        $('#lk-list', mm).innerHTML = bl.length ? `<label class="f">المغلق في هذا اليوم</label>${bl.map((b) => `<div class="row lk-row"><span class="grow">🔒 ${esc(lab(b))}${b.reason ? ' · ' + esc(b.reason) : ''}</span><button class="btn sm ok" data-open="${b.id}">🔓 فتح</button></div>`).join('')}` : '';
+        $$('[data-open]', mm).forEach((x) => (x.onclick = () => guard(async () => { await api.remove('blocks', x.dataset.open); toast('تم فتح الوقت'); await paint(); render(); })));
+      }
+      $$('#lk-dq .chip', mm).forEach((x) => (x.onclick = () => { $('#lk-day', mm).value = x.dataset.d; $('#lk-f', mm).value = ''; paint(); }));
+      $('#lk-day', mm).onchange = () => { $('#lk-f', mm).value = ''; paint(); };
+      $('#lk-ok', mm).onclick = () => guard(async () => {
+        const f = $('#lk-f', mm).value, t = $('#lk-t', mm).value;
+        if (!f || !t || toMin(t) <= toMin(f)) return toast('اختاري وقت البداية والنهاية', true);
+        const starts = new Date(at(day, f)).toISOString(), ends = new Date(at(day, t)).toISOString();
+        const hit = (await api.rows('appointments', { select: 'id,status', lt: { starts_at: ends }, gt: { ends_at: starts } })).filter((x) => ['booked', 'confirmed', 'arrived'].includes(x.status)).length;
+        await api.insert('blocks', { starts_at: starts, ends_at: ends, reason: $('#lk-r', mm).value.trim() || null });
+        close(); toast(hit ? `تم الإغلاق 🔒 وفيه ${hit} موعد محجوز باقي كما هو` : 'تم إغلاق الوقت 🔒');
+        S.day = day; render();
+      });
+      paint();
+    });
+    return m;
   }
 
   // ---------- add / move appointment (phone calls, walk-ins) ----------
@@ -941,6 +1007,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     const [offers, appts] = await Promise.all([api.rows('offers', { order: ['ends_on', false] }), api.rows('appointments', { select: 'id,offer_id,status', in: { status: ['booked', 'confirmed', 'arrived', 'done'] } })]);
     const used = (id) => appts.filter((a) => a.offer_id === id).length;
     const t = today();
+    try { const r = await api.rows('settings', { eq: { key: 'offer_boards' } }); if (r[0]) S.settings.offer_boards = r[0].value; } catch (_) { /* keep what we have */ }
     let boards = []; try { boards = JSON.parse(S.settings.offer_boards || '[]') || []; } catch (_) { boards = []; }
     // inside the app the posters load from the app's own folder (works on the test copy too)
     const bdSrc = (x) => (String(x.image).startsWith(LOGO_URL.replace('clinic-logo.jpg', '')) ? x.image.slice(LOGO_URL.length - 'clinic-logo.jpg'.length) : x.image);

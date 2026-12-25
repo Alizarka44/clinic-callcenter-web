@@ -163,7 +163,7 @@ const KW = [
   [/(عرض|عروض|خصم|تخفيض)/, 'm:offers'],
   [/(سعر|اسعار|أسعار|بكم|كم السعر|تكلفة)/, 'm:prices'],
   [/(موقع|وين|لوكيشن|عنوان|دوام|اوقات|أوقات|متى تفتح)/, 'm:info'],
-  [/(دكتور|الدكتورة|اكلم|أكلم|تواصل مع)/, 'm:human'],
+  [/(دكتور|الدكتوره|منسق|موظف|اكلم|أكلم|تواصل مع)/, 'm:human'],
 ];
 
 export function createBot(store) {
@@ -174,7 +174,7 @@ export function createBot(store) {
     const nOff = offers.length + offerBoards(s).length;
     if (nOff) rows.push({ id: 'm:offers', title: '🔥 العروض', description: `${nOff} عرض متاح الآن` });
     rows.push({ id: 'm:prices', title: '💰 الأسعار' }, { id: 'm:info', title: '📍 الموقع والأوقات' },
-      { id: 'm:mine', title: '🗓️ مواعيدي', description: 'عرض أو إلغاء موعدك' }, { id: 'm:human', title: '👩‍⚕️ التحدث مع الدكتورة' });
+      { id: 'm:mine', title: '🗓️ مواعيدي', description: 'عرض أو إلغاء موعدك' }, { id: 'm:human', title: '👩‍💼 التحدث مع المنسقة' });
     return [msgList(intro || 'اختاري من القائمة ما يناسبك 👇', 'القائمة', rows, s.clinic_name || 'العيادة')];
   }
 
@@ -255,7 +255,7 @@ export function createBot(store) {
     const before = rows.length ? rows[0].id.slice(2) : addDays(c.first, ahead + 1);
     if (contact) await store.saveContact({ bot_state: { service: st.service, offer: st.offer || null, wait_before: before } });
     if (wait && contact) rows.push({ id: 'w:join', title: '🔔 أبغى وقت أقرب', description: 'نبلغك أول ما يفضى وقت قبل هذي الأيام' });
-    if (!rows.length) return [msgText(`للأسف لا توجد مواعيد متاحة لـ ${c.svc.name} خلال الأيام القادمة. اختاري "التحدث مع الدكتورة" من القائمة وسنتواصل معك.`)];
+    if (!rows.length) return [msgText(`للأسف لا توجد مواعيد متاحة لـ ${c.svc.name} خلال الأيام القادمة. اختاري "التحدث مع المنسقة" من القائمة وسنتواصل معك.`)];
     if (!shown.length) return [msgButtons(`للأسف لا توجد مواعيد متاحة لـ ${c.svc.name} خلال الأيام القادمة.`, [{ id: 'w:join', title: '🔔 بلغيني إذا فضى' }, { id: 'm:human', title: '👩‍⚕️ الدكتورة' }])];
     return [msgList(`${intro ? intro + '\n\n' : ''}${c.svc.name}\nاختاري اليوم المناسب:`, 'الأيام', rows, 'الأيام المتاحة')];
   }
@@ -320,7 +320,7 @@ export function createBot(store) {
     return contact.booking_blocked || (max > 0 && Number(contact.strikes || 0) >= max);
   }
   function blockedReply() {
-    return [msgText('للحجز تواصلي مع الدكتورة مباشرة 🌸 تم تحويل رسالتك لها وبترد عليك بأقرب وقت.')];
+    return [msgText('للحجز تواصلي مع المنسقة مباشرة 🌸 تم تحويل رسالتك لها وبترد عليك بأقرب وقت.')];
   }
 
   /** Used by the server when a time frees up for a patient on the waiting list. */
@@ -406,7 +406,7 @@ export function createBot(store) {
     if (id.startsWith('b:')) {
       const x = offerBoards(s).find((y) => y.id === id.slice(2));
       if (!x) return handle(contact, { id: 'm:offers' });
-      return [msgImage(x.image, '🔥 ' + x.title), msgButtons('حابة تحجزين من هذا العرض؟ اضغطي "حجز موعد" واختاري الوقت اللي يناسبك 🌸', [{ id: 'm:book', title: '📅 حجز موعد' }, { id: 'm:offers', title: '🔥 عروض أخرى' }, { id: 'm:human', title: '👩‍⚕️ اسألي الدكتورة' }])];
+      return [msgImage(x.image, '🔥 ' + x.title), msgButtons('حابة تحجزين من هذا العرض؟ اضغطي "حجز موعد" واختاري الوقت اللي يناسبك 🌸', [{ id: 'm:book', title: '📅 حجز موعد' }, { id: 'm:offers', title: '🔥 عروض أخرى' }, { id: 'm:human', title: '👩‍💼 اسألي المنسقة' }])];
     }
     if (id === 'm:offers') {
       const offers = await store.offers(ymd(store.now()));

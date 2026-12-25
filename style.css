@@ -654,3 +654,10 @@ textarea.in { width: 100%; resize: vertical; font: inherit; line-height: 1.6; }
 .sec-h { margin: 18px 0 4px; }
 .wa-img.tall { max-height: 420px; object-fit: contain; background: #0f3d2e; }
 @media (max-width: 700px) { .bd-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; } }
+
+/* v3.9 closing times by hand */
+.m-lock { border: 0; cursor: pointer; font: inherit; }
+.m-gap.m-locked { background: #f3f4f6; border-color: #d1d5db; border-style: solid; color: #4b5563; }
+.m-gap.m-locked .m-plus { background: #e5e7eb; }
+.lk-row { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.hero-lock { margin-inline-end: 8px; opacity: .92; }
