@@ -143,10 +143,10 @@ export function msgList(body, button, rows, title = 'اختاري') {
     preview: body + '\n' + rows.slice(0, 10).map((r) => '▫️ ' + r.title).join('\n'),
   };
 }
-export function msgButtons(body, buttons) {
+export function msgButtons(body, buttons, image) {
   return {
     type: 'interactive',
-    interactive: { type: 'button', body: { text: body }, action: { buttons: buttons.slice(0, 3).map((b) => ({ type: 'reply', reply: { id: b.id, title: cut(b.title, 20) } })) } },
+    interactive: { type: 'button', ...(image ? { header: { type: 'image', image: { link: image } } } : {}), body: { text: body }, action: { buttons: buttons.slice(0, 3).map((b) => ({ type: 'reply', reply: { id: b.id, title: cut(b.title, 20) } })) } },
     preview: body + '\n' + buttons.slice(0, 3).map((b) => '🔘 ' + b.title).join('  '),
   };
 }
@@ -169,7 +169,22 @@ export function createBot(store) {
     if (offers.length) rows.push({ id: 'm:offers', title: '🔥 العروض', description: `${offers.length} عرض متاح الآن` });
     rows.push({ id: 'm:prices', title: '💰 الأسعار' }, { id: 'm:info', title: '📍 الموقع والأوقات' },
       { id: 'm:mine', title: '🗓️ مواعيدي', description: 'عرض أو إلغاء موعدك' }, { id: 'm:human', title: '👩‍⚕️ التحدث مع الدكتورة' });
-    return [msgList(intro || s.welcome || 'أهلاً بك 🌸 كيف نقدر نخدمك؟', 'القائمة', rows, s.clinic_name || 'العيادة')];
+    return [msgList(intro || 'اختاري من القائمة ما يناسبك 👇', 'القائمة', rows, s.clinic_name || 'العيادة')];
+  }
+
+  // first message of a chat: logo on top, a warm line (by name when we know her), opening hours, three quick buttons
+  async function welcome(contact) {
+    const s = await store.settings();
+    const first = String((contact && contact.name) || '').trim().split(/\s+/)[0] || '';
+    const known = first.length > 1 && !/\d/.test(first);
+    let body = known
+      ? (s.welcome_back || 'أهلاً بعودتك يا *{name}* 🌸\nسعيدين بتواصلك مع *{clinic}*\n\nتبين نحجز لك موعد جديد، أو تشوفين مواعيدك؟ 👇')
+      : (s.welcome || 'هلا وغلا بجميلتنا 💕\nنورتي *{clinic}*\n\nكيف نقدر ندلّلك اليوم؟ 👇');
+    body = body.replaceAll('{name}', first).replaceAll('{clinic}', s.clinic_name || 'العيادة');
+    if (s.welcome_hours) body += '\n\n🕐 ' + s.welcome_hours;
+    const second = known ? { id: 'm:mine', title: '🗓️ مواعيدي' }
+      : (await store.offers(ymd(store.now()))).length ? { id: 'm:offers', title: '🔥 العروض' } : { id: 'm:prices', title: '💰 الأسعار' };
+    return [msgButtons(body, [{ id: 'm:book', title: '📅 حجز موعد' }, second, { id: 'm:menu', title: '📋 القائمة الكاملة' }], s.welcome_logo || '')];
   }
 
   // the doctor arranges the services herself (settings.service_order = JSON list of ids); new ones go last
@@ -409,8 +424,9 @@ export function createBot(store) {
       return mine(contact);
     }
     if (/^[\s(*]*(إلغاء|الغاء|تأجيل|تاجيل|تغيير)/.test(text)) return mine(contact);
+    if (/^(القائمة|قائمة|menu|0)$/i.test(text)) return menu();
     if (text) for (const [re, to] of KW) if (re.test(text)) return handle(contact, { id: to });
-    return menu();
+    return welcome(contact);
   }
 
   return { handle, offerTimes };

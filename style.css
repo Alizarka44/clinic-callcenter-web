@@ -638,3 +638,7 @@ td.ord { white-space: nowrap; } td.ord .r-btn { display: inline-grid; width: 34p
   .modal { max-height: 88dvh; }
   .modal .acts { position: sticky; bottom: calc(-18px - env(safe-area-inset-bottom)); background: linear-gradient(180deg, rgba(255,255,255,0), #fff 28%); padding: 14px 0 calc(14px + env(safe-area-inset-bottom)); margin-bottom: calc(-18px - env(safe-area-inset-bottom)); z-index: 2; }
 }
+
+/* v3.6 welcome with logo */
+.wa-img { display: block; width: calc(100% + 14px); max-width: none; margin: -4px -7px 8px; border-radius: 8px; }
+textarea.in { width: 100%; resize: vertical; font: inherit; line-height: 1.6; }

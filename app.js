@@ -1,6 +1,7 @@
 /* Clinic – doctor's app. The WhatsApp assistant books patients by itself;
  * the doctor sees today's list, answers only the chats that need her, and manages offers. */
 (function () {
+const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo.jpg';
   'use strict';
 
   const cfg = window.CLINIC_CONFIG || {};
@@ -1086,7 +1087,10 @@
         <div class="acts"><button class="btn pri" id="u-add">＋ إضافة مستخدم</button></div></div>
       <div class="card"><h3>🤖 الرد التلقائي في الواتساب</h3>
         <label class="row"><input type="checkbox" id="st-bot" ${st.bot_enabled !== 'false' ? 'checked' : ''}> الحجز والرد التلقائي يعمل</label>
-        <label class="f">رسالة الترحيب</label><input class="in" id="st-welcome" value="${esc(st.welcome || '')}">
+        <label class="f">رسالة الترحيب (مريضة جديدة)</label><textarea class="in" id="st-welcome" rows="4">${esc(st.welcome || '')}</textarea>
+        <label class="f">الترحيب بالمريضة المسجلة · اكتبي {name} مكان اسمها</label><textarea class="in" id="st-wback" rows="4">${esc(st.welcome_back || '')}</textarea>
+        <label class="f">سطر أوقات الدوام تحت الترحيب</label><input class="in" id="st-whours" value="${esc(st.welcome_hours || '')}">
+        <label class="row"><input type="checkbox" id="st-wlogo" ${st.welcome_logo ? 'checked' : ''}> شعار العيادة فوق رسالة الترحيب</label>
         <div class="grid2"><div><label class="f">اسم العيادة</label><input class="in" id="st-name" value="${esc(st.clinic_name || '')}"></div>
           <div><label class="f">رقم واتساب العيادة</label><input class="in ltr" id="st-wa" value="${esc(phoneShow(st.wa_number || ''))}" style="width:100%" placeholder="05xxxxxxxx"></div>
           <div><label class="f">العنوان</label><input class="in" id="st-addr" value="${esc(st.address || '')}"></div>
@@ -1180,7 +1184,7 @@
     }, 'تم حفظ القواعد');
     $$('[data-ph]', el).forEach((x) => (x.onchange = () => { x.parentElement.className = 'ph-d p' + x.value; }));
     $('#st-save', el).onclick = () => guard(async () => {
-      const rows = { bot_enabled: $('#st-bot', el).checked ? 'true' : 'false', welcome: $('#st-welcome', el).value.trim(), clinic_name: $('#st-name', el).value.trim(), wa_number: normPhone($('#st-wa', el).value),
+      const rows = { bot_enabled: $('#st-bot', el).checked ? 'true' : 'false', welcome: $('#st-welcome', el).value.trim(), welcome_back: $('#st-wback', el).value.trim(), welcome_hours: $('#st-whours', el).value.trim(), welcome_logo: $('#st-wlogo', el).checked ? LOGO_URL : '', clinic_name: $('#st-name', el).value.trim(), wa_number: normPhone($('#st-wa', el).value),
         address: $('#st-addr', el).value.trim(), location_url: $('#st-loc', el).value.trim(), lead_minutes: String(Number($('#st-lead', el).value) || 0), days_ahead: String(Number($('#st-ahead', el).value) || 14) };
       for (const [key, value] of Object.entries(rows)) await api.upsert('settings', { key, value }, 'key');
       await loadRef(); lastPage = null; render();
@@ -1238,6 +1242,7 @@
       const box = $('#wa-msgs', m), sheet = $('#wa-sheet', m);
       const add = (cls, html) => { const d = document.createElement('div'); d.className = 'wa-b ' + cls; d.innerHTML = html; box.appendChild(d); box.scrollTop = box.scrollHeight; return d; };
       const br = (s) => esc(s).replace(/\n/g, '<br>');
+      const wab = (s) => br(s).replace(/\*([^*<]+)\*/g, '<b>$1</b>');
       const send = async (input, shown) => {
         sheet.hidden = true;
         add('me', esc(shown || input.text));
@@ -1248,7 +1253,8 @@
         for (const r of replies) {
           if (r.type === 'text') add('them', br(r.text.body));
           else if (r.interactive.type === 'button') {
-            const d = add('them', br(r.interactive.body.text) + `<div class="wa-btns">${r.interactive.action.buttons.map((b) => `<button data-id="${esc(b.reply.id)}">${esc(b.reply.title)}</button>`).join('')}</div>`);
+            const hd = r.interactive.header && r.interactive.header.image ? `<img class="wa-img" src="${esc(r.interactive.header.image.link)}" alt="">` : '';
+            const d = add('them', hd + wab(r.interactive.body.text) + `<div class="wa-btns">${r.interactive.action.buttons.map((b) => `<button data-id="${esc(b.reply.id)}">${esc(b.reply.title)}</button>`).join('')}</div>`);
             $$('[data-id]', d).forEach((b) => (b.onclick = () => send({ id: b.dataset.id }, b.textContent)));
           } else {
             const a = r.interactive.action;
