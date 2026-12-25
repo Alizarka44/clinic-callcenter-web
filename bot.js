@@ -143,6 +143,11 @@ export function msgList(body, button, rows, title = 'اختاري') {
     preview: body + '\n' + rows.slice(0, 10).map((r) => '▫️ ' + r.title).join('\n'),
   };
 }
+export const msgImage = (link, caption) => ({ type: 'image', image: { link, ...(caption ? { caption } : {}) }, preview: '🖼️ ' + (caption || 'صورة') });
+/** Offer posters the doctor shows as picture boards (settings.offer_boards = JSON list). */
+export function offerBoards(s) {
+  try { return (JSON.parse((s && s.offer_boards) || '[]') || []).filter((x) => x && x.id && x.image && x.active !== false); } catch (_) { return []; }
+}
 export function msgButtons(body, buttons, image) {
   return {
     type: 'interactive',
@@ -166,7 +171,8 @@ export function createBot(store) {
     const s = await store.settings();
     const offers = await store.offers(ymd(store.now()));
     const rows = [{ id: 'm:book', title: '📅 حجز موعد', description: 'اختاري الخدمة واليوم والساعة' }];
-    if (offers.length) rows.push({ id: 'm:offers', title: '🔥 العروض', description: `${offers.length} عرض متاح الآن` });
+    const nOff = offers.length + offerBoards(s).length;
+    if (nOff) rows.push({ id: 'm:offers', title: '🔥 العروض', description: `${nOff} عرض متاح الآن` });
     rows.push({ id: 'm:prices', title: '💰 الأسعار' }, { id: 'm:info', title: '📍 الموقع والأوقات' },
       { id: 'm:mine', title: '🗓️ مواعيدي', description: 'عرض أو إلغاء موعدك' }, { id: 'm:human', title: '👩‍⚕️ التحدث مع الدكتورة' });
     return [msgList(intro || 'اختاري من القائمة ما يناسبك 👇', 'القائمة', rows, s.clinic_name || 'العيادة')];
@@ -183,7 +189,7 @@ export function createBot(store) {
     body = body.replaceAll('{name}', first).replaceAll('{clinic}', s.clinic_name || 'العيادة');
     if (s.welcome_hours) body += '\n\n🕐 ' + s.welcome_hours;
     const second = known ? { id: 'm:mine', title: '🗓️ مواعيدي' }
-      : (await store.offers(ymd(store.now()))).length ? { id: 'm:offers', title: '🔥 العروض' } : { id: 'm:prices', title: '💰 الأسعار' };
+      : (offerBoards(s).length || (await store.offers(ymd(store.now()))).length) ? { id: 'm:offers', title: '🔥 العروض' } : { id: 'm:prices', title: '💰 الأسعار' };
     return [msgButtons(body, [{ id: 'm:book', title: '📅 حجز موعد' }, second, { id: 'm:menu', title: '📋 القائمة الكاملة' }], s.welcome_logo || '')];
   }
 
@@ -397,10 +403,16 @@ export function createBot(store) {
       const hours = await store.workHours();
       return [msgButtons(`📍 ${s.clinic_name || 'العيادة'}${s.address ? '\n' + s.address : ''}${s.location_url ? '\nالموقع: ' + s.location_url : ''}\n\n🕐 أوقات العمل:\n${hoursText(hours)}`, [{ id: 'm:book', title: '📅 حجز موعد' }, { id: 'm:menu', title: '↩️ القائمة' }])];
     }
+    if (id.startsWith('b:')) {
+      const x = offerBoards(s).find((y) => y.id === id.slice(2));
+      if (!x) return handle(contact, { id: 'm:offers' });
+      return [msgImage(x.image, '🔥 ' + x.title), msgButtons('حابة تحجزين من هذا العرض؟ اضغطي "حجز موعد" واختاري الوقت اللي يناسبك 🌸', [{ id: 'm:book', title: '📅 حجز موعد' }, { id: 'm:offers', title: '🔥 عروض أخرى' }, { id: 'm:human', title: '👩‍⚕️ اسألي الدكتورة' }])];
+    }
     if (id === 'm:offers') {
       const offers = await store.offers(ymd(store.now()));
-      if (!offers.length) return menu('لا توجد عروض حالياً، تابعينا قريباً 🌸');
-      return [msgList('🔥 العروض الحالية:', 'العروض', offers.map((o) => { const [, m, d] = o.ends_on.split('-').map(Number); return { id: 'o:' + o.id, title: o.title, description: `${money(o.price)}${o.old_price ? ' بدل ' + money(o.old_price) : ''} · حتى ${d}/${m}` }; }), 'العروض')];
+      const bs = offerBoards(s);
+      if (!offers.length && !bs.length) return menu('لا توجد عروض حالياً، تابعينا قريباً 🌸');
+      return [msgList(bs.length ? (s.offers_intro || '🔥 عروضنا الحالية\nاختاري القسم وتوصلك لوحة العرض كاملة 👇') : '🔥 العروض الحالية:', 'العروض', bs.map((x) => ({ id: 'b:' + x.id, title: x.title, description: x.note || '' })).concat(offers.map((o) => { const [, m, d] = o.ends_on.split('-').map(Number); return { id: 'o:' + o.id, title: o.title, description: `${money(o.price)}${o.old_price ? ' بدل ' + money(o.old_price) : ''} · حتى ${d}/${m}` }; })), 'العروض')];
     }
     if (id === 'm:mine') return mine(contact);
     if (id === 'm:human') {

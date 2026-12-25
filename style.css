@@ -642,3 +642,15 @@ td.ord { white-space: nowrap; } td.ord .r-btn { display: inline-grid; width: 34p
 /* v3.6 welcome with logo */
 .wa-img { display: block; width: calc(100% + 14px); max-width: none; margin: -4px -7px 8px; border-radius: 8px; }
 textarea.in { width: 100%; resize: vertical; font: inherit; line-height: 1.6; }
+
+/* v3.7 offer picture boards */
+.bd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-top: 10px; }
+.bd { display: flex; flex-direction: column; gap: 4px; background: #fff; border: 1px solid #e5e7eb; border-radius: 14px; padding: 8px; box-shadow: 0 4px 14px rgba(15, 60, 45, .08); }
+.bd img { width: 100%; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 10px; cursor: zoom-in; background: #0f3d2e; }
+.bd b { font-size: 14px; line-height: 1.4; } .bd small { font-size: 12px; min-height: 2.6em; }
+.bd.off { opacity: .55; } .bd.off img { filter: grayscale(1); }
+.bd .row { gap: 4px; margin-top: auto; }
+.bd-full { display: block; max-width: 100%; max-height: 76dvh; margin: 0 auto; border-radius: 12px; }
+.sec-h { margin: 18px 0 4px; }
+.wa-img.tall { max-height: 420px; object-fit: contain; background: #0f3d2e; }
+@media (max-width: 700px) { .bd-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; } }

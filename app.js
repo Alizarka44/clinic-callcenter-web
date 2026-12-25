@@ -917,7 +917,19 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     const [offers, appts] = await Promise.all([api.rows('offers', { order: ['ends_on', false] }), api.rows('appointments', { select: 'id,offer_id,status', in: { status: ['booked', 'confirmed', 'arrived', 'done'] } })]);
     const used = (id) => appts.filter((a) => a.offer_id === id).length;
     const t = today();
+    let boards = []; try { boards = JSON.parse(S.settings.offer_boards || '[]') || []; } catch (_) { boards = []; }
+    // inside the app the posters load from the app's own folder (works on the test copy too)
+    const bdSrc = (x) => (String(x.image).startsWith(LOGO_URL.replace('clinic-logo.jpg', '')) ? x.image.slice(LOGO_URL.length - 'clinic-logo.jpg'.length) : x.image);
+    const saveBoards = () => guard(async () => { const v = JSON.stringify(boards); await api.upsert('settings', { key: 'offer_boards', value: v }, 'key'); S.settings.offer_boards = v; render(); });
     el.innerHTML = `<div class="page-h"><h1>العروض</h1><span class="sp"></span><button class="btn pri big" id="of-new">＋ عرض جديد</button></div>
+      ${boards.length ? `<div class="card bd-card"><h3>🖼️ لوحات العروض <span class="muted">(${boards.filter((x) => x.active !== false).length} ظاهرة للمريضات)</span></h3>
+        <p class="muted">المريضة تضغط "🔥 العروض" في الواتساب، تختار القسم، وتوصلها اللوحة كاملة مع زر الحجز. اضغطي على اللوحة لتكبيرها.</p>
+        <div class="bd-grid">${boards.map((x, i) => `<div class="bd ${x.active === false ? 'off' : ''}" data-bd="${esc(x.id)}">
+          <img src="${esc(bdSrc(x))}" alt="${esc(x.title)}" loading="lazy" data-zoom>
+          <b>${esc(x.title)}</b><small class="muted">${esc(x.note || '')}</small>
+          <div class="row"><button class="btn sm" data-bup ${i ? '' : 'disabled'} aria-label="قبل">▲</button><button class="btn sm" data-bdn ${i < boards.length - 1 ? '' : 'disabled'} aria-label="بعد">▼</button>
+            <button class="btn sm grow ${x.active === false ? 'ok' : ''}" data-btg>${x.active === false ? 'إظهار' : 'إخفاء'}</button></div></div>`).join('')}</div></div>
+        <h3 class="sec-h">عروض بسعر وتاريخ انتهاء</h3>` : ''}
       <p class="muted">العرض يظهر للمريضات في قائمة الواتساب تحت "🔥 العروض"، ويختفي لحاله بعد تاريخ الانتهاء.</p>
       ${offers.length ? offers.map((o) => { const liveO = o.active && o.ends_on >= t; const s = svc(o.service_id); return `
         <div class="card offer ${liveO ? '' : 'off'}">
@@ -930,6 +942,13 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
             <button class="btn sm" data-toggle="${o.id}">${o.active ? 'إيقاف' : 'تشغيل'}</button></div>
         </div>`; }).join('') : '<div class="empty">لا توجد عروض بعد</div>'}`;
     $('#of-new', el).onclick = () => offerForm();
+    $$('[data-bd]', el).forEach((d) => {
+      const i = boards.findIndex((x) => x.id === d.dataset.bd);
+      const mv = (k) => { const x = boards.splice(i, 1)[0]; boards.splice(i + k, 0, x); saveBoards(); };
+      $('[data-bup]', d).onclick = () => mv(-1); $('[data-bdn]', d).onclick = () => mv(1);
+      $('[data-btg]', d).onclick = () => { boards[i].active = boards[i].active === false; saveBoards(); };
+      $('[data-zoom]', d).onclick = () => modal(`<img class="bd-full" src="${esc(bdSrc(boards[i]))}" alt=""><div class="acts"><button class="btn" data-close>إغلاق</button></div>`);
+    });
     $$('[data-edit]', el).forEach((b) => (b.onclick = () => offerForm(offers.find((o) => o.id === b.dataset.edit))));
     $$('[data-toggle]', el).forEach((b) => (b.onclick = () => guard(async () => { const o = offers.find((x) => x.id === b.dataset.toggle); await api.update('offers', o.id, { active: !o.active }); render(); })));
     $$('[data-send]', el).forEach((b) => (b.onclick = () => broadcastForm(offers.find((o) => o.id === b.dataset.send))));
@@ -1252,6 +1271,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
         if (!replies.length) add('sys', 'وصلت رسالتك للدكتورة (الرد التلقائي متوقف لهذه المحادثة)');
         for (const r of replies) {
           if (r.type === 'text') add('them', br(r.text.body));
+          else if (r.type === 'image') add('them', `<img class="wa-img tall" src="${esc(r.image.link)}" alt="">` + (r.image.caption ? br(r.image.caption) : ''));
           else if (r.interactive.type === 'button') {
             const hd = r.interactive.header && r.interactive.header.image ? `<img class="wa-img" src="${esc(r.interactive.header.image.link)}" alt="">` : '';
             const d = add('them', hd + wab(r.interactive.body.text) + `<div class="wa-btns">${r.interactive.action.buttons.map((b) => `<button data-id="${esc(b.reply.id)}">${esc(b.reply.title)}</button>`).join('')}</div>`);
