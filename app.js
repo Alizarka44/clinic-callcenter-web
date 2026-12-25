@@ -585,50 +585,72 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
   // ---------- close times by hand (coordinator or doctor): nobody can book them, not even the WhatsApp assistant ----------
   async function lockForm(day0) {
     let day = day0 < today() ? today() : day0;
-    const hm = (min) => hmStr(min);
-    const m = modal(`<h2>🔒 إغلاق وقت</h2>
-      <p class="muted">الوقت المغلق ما ينحجز فيه، لا من التطبيق ولا من الواتساب. المواعيد المحجوزة فيه تبقى كما هي.</p>
-      <label class="f">اليوم</label>
-      <div class="chips" id="lk-dq">${Array.from({ length: 5 }, (_, i) => addDays(today(), i)).map((d) => `<button class="chip" data-d="${d}">${esc(dayName(d))}</button>`).join('')}</div>
+    const step = Number(S.settings.slot_step) || 30;
+    return modal(`<h2>🔒 إغلاق أوقات</h2>
+      <p class="muted">اضغطي على الوقت فيتسكر 🔒، واضغطيه مرة ثانية فينفتح. المغلق ما ينحجز من التطبيق ولا من الواتساب.</p>
+      <div class="chips" id="lk-dq">${Array.from({ length: 6 }, (_, i) => addDays(today(), i)).map((d) => `<button class="chip" data-d="${d}">${esc(dayName(d))}</button>`).join('')}</div>
       <div class="row"><input type="date" class="in" id="lk-day" value="${day}" min="${today()}" style="width:auto"><span class="muted" id="lk-dn"></span></div>
-      <label class="f">الوقت</label>
-      <div class="chips" id="lk-q"></div>
-      <div class="grid2"><div><label class="f">من</label><input type="time" class="in" id="lk-f"></div><div><label class="f">إلى</label><input type="time" class="in" id="lk-t"></div></div>
-      <label class="f">السبب (اختياري، لكم فقط)</label><input class="in" id="lk-r" placeholder="مثلاً: حالة خاصة، اجتماع">
-      <div id="lk-list"></div>
-      <div class="acts"><button class="btn pri" id="lk-ok">🔒 إغلاق</button><button class="btn" data-close>رجوع</button></div>`,
-    (mm, close) => {
-      const shiftsOf = (d) => { const h = S.hours.find((x) => x.dow === new Date(at(d, '12:00')).getUTCDay() && x.active); return h ? [[h.open1, h.close1], [h.open2, h.close2]].filter(([o, c]) => o && c) : []; };
+      <div class="lk-leg"><span><i class="lk-free"></i>فاضي</span><span><i class="lk-shut"></i>مغلق</span><span><i class="lk-book"></i>محجوز</span></div>
+      <div id="lk-grid" class="lk-grid"></div>
+      <div class="row lk-all"><button class="btn sm" id="lk-allshut">🔒 إغلاق الباقي كله</button><button class="btn sm ok" id="lk-allopen">🔓 فتح الكل</button></div>
+      <div class="acts"><button class="btn pri" data-close>تم</button></div>`,
+    (mm) => {
       const toMin = (v) => { const [h, mi] = String(v).split(':').map(Number); return h * 60 + mi; };
-      async function paint() {
-        day = $('#lk-day', mm).value || day;
+      const shiftsOf = (d) => { const h = S.hours.find((x) => x.dow === new Date(at(d, '12:00')).getUTCDay() && x.active); return h ? [[h.open1, h.close1], [h.open2, h.close2]].filter(([o, c]) => o && c).map(([o, c]) => [toMin(o), toMin(c)]) : []; };
+      const iso = (min) => at(day, hmStr(min));
+      const ms = (x) => new Date(x).getTime();
+      let blocks = [], busyAp = [], working = false;
+      const shutAt = (min) => blocks.find((b) => ms(b.starts_at) <= ms(iso(min)) && ms(b.ends_at) >= ms(iso(min + step)) );
+      const bookedAt = (min) => busyAp.some((a) => ms(a.starts_at) < ms(iso(min + step)) && ms(a.ends_at) > ms(iso(min)));
+      async function load() {
+        const from = dayStart(day), to = dayStart(addDays(day, 1));
+        const [bl, ap] = await Promise.all([api.rows('blocks', { lt: { starts_at: to }, gt: { ends_at: from }, order: ['starts_at'] }),
+          api.rows('appointments', { select: 'id,starts_at,ends_at,status', lt: { starts_at: to }, gt: { ends_at: from } })]);
+        blocks = bl; busyAp = ap.filter((a) => ['booked', 'confirmed', 'arrived', 'done'].includes(a.status));
+      }
+      function draw() {
         $('#lk-dn', mm).textContent = dayName(day);
         $$('#lk-dq .chip', mm).forEach((x) => x.classList.toggle('on', x.dataset.d === day));
-        const sh = shiftsOf(day); const o = sh.length ? toMin(sh[0][0]) : 16 * 60, c = sh.length ? toMin(sh[sh.length - 1][1]) : 21 * 60;
-        const q = [['اليوم كامل', o, c]];
-        for (let t = Math.ceil((o + 60) / 60) * 60; t < c; t += 60) q.push([`من ${minLabel(t)} لآخر الدوام`, t, c]);
-        $('#lk-q', mm).innerHTML = q.slice(0, 6).map(([l, x0, x1]) => `<button class="chip" data-x0="${x0}" data-x1="${x1}">${esc(l)}</button>`).join('');
-        $$('#lk-q .chip', mm).forEach((x) => (x.onclick = () => { $('#lk-f', mm).value = hm(+x.dataset.x0); $('#lk-t', mm).value = hm(+x.dataset.x1); $$('#lk-q .chip', mm).forEach((y) => y.classList.toggle('on', y === x)); }));
-        if (!$('#lk-f', mm).value) { $('#lk-f', mm).value = hm(Math.max(o, c - 60)); $('#lk-t', mm).value = hm(c); }
-        const bl = await api.rows('blocks', { lt: { starts_at: dayStart(addDays(day, 1)) }, gt: { ends_at: dayStart(day) }, order: ['starts_at'] });
-        const lab = (b) => { const whole = new Date(b.starts_at) <= new Date(dayStart(day)) && new Date(b.ends_at) >= new Date(dayStart(addDays(day, 1))); return whole ? 'اليوم كامل (إجازة)' : `${t12(b.starts_at)} – ${t12(b.ends_at)}`; };
-        $('#lk-list', mm).innerHTML = bl.length ? `<label class="f">المغلق في هذا اليوم</label>${bl.map((b) => `<div class="row lk-row"><span class="grow">🔒 ${esc(lab(b))}${b.reason ? ' · ' + esc(b.reason) : ''}</span><button class="btn sm ok" data-open="${b.id}">🔓 فتح</button></div>`).join('')}` : '';
-        $$('[data-open]', mm).forEach((x) => (x.onclick = () => guard(async () => { await api.remove('blocks', x.dataset.open); toast('تم فتح الوقت'); await paint(); render(); })));
+        const sh = shiftsOf(day); const nowMin = day === today() ? minsOf(new Date().toISOString()) : 0;
+        const slots = sh.flatMap(([o, c]) => { const r = []; for (let t = o; t + step <= c; t += step) r.push(t); return r; });
+        const byHour = new Map(); slots.forEach((t) => { const h = Math.floor(t / 60); if (!byHour.has(h)) byHour.set(h, []); byHour.get(h).push(t); });
+        $('#lk-grid', mm).innerHTML = slots.length ? [...byHour].map(([h, ts]) => `<div class="lk-h"><b>${esc(minLabel(h * 60).replace(':00', ''))}</b><div>${ts.map((t) => {
+          const k = bookedAt(t) ? 'book' : shutAt(t) ? 'shut' : 'free';
+          return `<button class="lk-s ${k} ${t < nowMin ? 'past' : ''}" data-m="${t}" ${k === 'book' || t < nowMin ? 'disabled' : ''}>${k === 'shut' ? '🔒 ' : ''}${esc(t12(iso(t)).replace(/ [صم]$/, ''))}</button>`; }).join('')}</div></div>`).join('')
+          : '<div class="empty">هذا اليوم إجازة 🌿</div>';
+        $$('.lk-s:not([disabled])', mm).forEach((b) => (b.onclick = () => toggle(+b.dataset.m, b)));
+        $('.lk-all', mm).hidden = !slots.length;
       }
-      $$('#lk-dq .chip', mm).forEach((x) => (x.onclick = () => { $('#lk-day', mm).value = x.dataset.d; $('#lk-f', mm).value = ''; paint(); }));
-      $('#lk-day', mm).onchange = () => { $('#lk-f', mm).value = ''; paint(); };
-      $('#lk-ok', mm).onclick = () => guard(async () => {
-        const f = $('#lk-f', mm).value, t = $('#lk-t', mm).value;
-        if (!f || !t || toMin(t) <= toMin(f)) return toast('اختاري وقت البداية والنهاية', true);
-        const starts = new Date(at(day, f)).toISOString(), ends = new Date(at(day, t)).toISOString();
-        const hit = (await api.rows('appointments', { select: 'id,status', lt: { starts_at: ends }, gt: { ends_at: starts } })).filter((x) => ['booked', 'confirmed', 'arrived'].includes(x.status)).length;
-        await api.insert('blocks', { starts_at: starts, ends_at: ends, reason: $('#lk-r', mm).value.trim() || null });
-        close(); toast(hit ? `تم الإغلاق 🔒 وفيه ${hit} موعد محجوز باقي كما هو` : 'تم إغلاق الوقت 🔒');
-        S.day = day; render();
+      const act = (fn) => guard(async () => { if (working) return; working = true; try { await fn(); await load(); draw(); render(); } finally { working = false; } });
+      // open one slot that sits inside a longer closed range: keep the parts before and after it
+      async function openSlot(b, min) {
+        await api.remove('blocks', b.id);
+        if (ms(b.starts_at) < ms(iso(min))) await api.insert('blocks', { starts_at: b.starts_at, ends_at: iso(min), reason: b.reason || null });
+        if (ms(b.ends_at) > ms(iso(min + step))) await api.insert('blocks', { starts_at: iso(min + step), ends_at: b.ends_at, reason: b.reason || null });
+      }
+      function toggle(min, btn) {
+        btn.classList.add('busy');
+        act(async () => { const b = shutAt(min); if (b) await openSlot(b, min); else await api.insert('blocks', { starts_at: iso(min), ends_at: iso(min + step), reason: null }); });
+      }
+      $('#lk-allshut', mm).onclick = () => act(async () => {
+        const sh = shiftsOf(day); const nowMin = day === today() ? minsOf(new Date().toISOString()) : 0;
+        // one closed range for every run of free slots, around the booked ones
+        let run = null; const runs = [];
+        for (const [o, c] of sh) { for (let t = o; t + step <= c; t += step) { const free = t >= nowMin && !bookedAt(t) && !shutAt(t); if (free) { if (run && run[1] === t) run[1] = t + step; else { run = [t, t + step]; runs.push(run); } } } run = null; }
+        for (const [x0, x1] of runs) await api.insert('blocks', { starts_at: iso(x0), ends_at: iso(x1), reason: null });
+        toast(runs.length ? 'تم إغلاق باقي أوقات اليوم 🔒' : 'ما فيه أوقات فاضية تتسكر');
       });
-      paint();
+      $('#lk-allopen', mm).onclick = () => act(async () => {
+        const from = ms(dayStart(day)), to = ms(dayStart(addDays(day, 1)));
+        const inside = blocks.filter((b) => ms(b.starts_at) >= from && ms(b.ends_at) <= to);
+        for (const b of inside) await api.remove('blocks', b.id);
+        toast(inside.length ? 'تم فتح أوقات اليوم 🔓' : (blocks.length ? 'هذا اليوم ضمن إجازة، تتعدل من الإعدادات' : 'ما فيه أوقات مغلقة'));
+      });
+      const go = async (d) => { day = d; $('#lk-day', mm).value = d; await load(); draw(); };
+      $$('#lk-dq .chip', mm).forEach((x) => (x.onclick = () => guard(() => go(x.dataset.d))));
+      $('#lk-day', mm).onchange = (e) => e.target.value && guard(() => go(e.target.value));
+      guard(async () => { await load(); draw(); });
     });
-    return m;
   }
 
   // ---------- add / move appointment (phone calls, walk-ins) ----------
