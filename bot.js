@@ -162,7 +162,8 @@ const KW = [
   [/(حجز|احجز|أحجز|موعد|ابغى موعد|ابي موعد)/, 'm:book'],
   [/(عرض|عروض|خصم|تخفيض)/, 'm:offers'],
   [/(سعر|اسعار|أسعار|بكم|كم السعر|تكلفة)/, 'm:prices'],
-  [/(موقع|وين|لوكيشن|عنوان|دوام|اوقات|أوقات|متى تفتح)/, 'm:info'],
+  [/(موقع|وين|لوكيشن|عنوان|خريطة|خريطه)/, 'm:loc'],
+  [/(دوام|اوقات|أوقات|متى تفتح)/, 'm:info'],
   [/(دكتور|الدكتوره|منسق|موظف|اكلم|أكلم|تواصل مع)/, 'm:human'],
 ];
 
@@ -188,9 +189,10 @@ export function createBot(store) {
       : (s.welcome || 'هلا وغلا بجميلتنا 💕\nنورتي *{clinic}*\n\nكيف نقدر ندلّلك اليوم؟ 👇');
     body = body.replaceAll('{name}', first).replaceAll('{clinic}', s.clinic_name || 'العيادة');
     if (s.welcome_hours) body += '\n\n🕐 ' + s.welcome_hours;
+    if (s.location_url) body += '\n\nلباقي الخدمات اكتبي *القائمة* 📋';
     const second = known ? { id: 'm:mine', title: '🗓️ مواعيدي' }
       : (offerBoards(s).length || (await store.offers(ymd(store.now()))).length) ? { id: 'm:offers', title: '🔥 العروض' } : { id: 'm:prices', title: '💰 الأسعار' };
-    return [msgButtons(body, [{ id: 'm:book', title: '📅 حجز موعد' }, second, { id: 'm:menu', title: '📋 القائمة الكاملة' }], s.welcome_logo || '')];
+    return [msgButtons(body, [{ id: 'm:book', title: '📅 حجز موعد' }, second, s.location_url ? { id: 'm:loc', title: '📍 موقع العيادة' } : { id: 'm:menu', title: '📋 القائمة الكاملة' }], s.welcome_logo || '')];
   }
 
   // the doctor arranges the services herself (settings.service_order = JSON list of ids); new ones go last
@@ -401,6 +403,10 @@ export function createBot(store) {
       const list = await services();
       const fee = s.consult_fee ? `\n\n🩺 الكشفية: ${money(s.consult_fee)}${s.consult_note ? `\n${s.consult_note}` : ''}` : '';
       return [msgButtons(`💰 الأسعار:\n${list.map((x) => `• ${x.name}: ${priceText(x)}`).join('\n')}${fee}\n\n${s.price_note || 'ℹ️ الأسعار متغيرة حسب العروض المتاحة، ويمكنكم الاطلاع على العروض والأسعار من خانة العروض 🔥'}`, [{ id: 'm:book', title: '📅 حجز موعد' }, { id: 'm:offers', title: '🔥 العروض' }, { id: 'm:menu', title: '↩️ القائمة' }])];
+    }
+    // patients ask for the location all the time: one tap, the map link alone
+    if (id === 'm:loc') {
+      return [msgButtons(`📍 موقع ${s.clinic_name || 'العيادة'}${s.address ? '\n' + s.address : ''}\n\n${s.location_url || 'سنرسل لك الموقع حالاً 🌸'}${s.welcome_hours ? '\n\n🕐 ' + s.welcome_hours : ''}`, [{ id: 'm:book', title: '📅 حجز موعد' }, { id: 'm:menu', title: '📋 القائمة الكاملة' }])];
     }
     if (id === 'm:info') {
       const hours = await store.workHours();

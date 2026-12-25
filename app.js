@@ -262,6 +262,29 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     const step = Number(S.settings.slot_step) || 30;
     const lockRows = st.shifts.flatMap(([o, c]) => st.blk.map(([x0, x1]) => [Math.max(x0, o), Math.min(x1, c)]).filter(([x0, x1]) => x1 > x0));
     const items = [...live.map((a) => ({ m: minsOf(a.starts_at), a })), ...lockRows.map((k) => ({ m: k[0], k })), ...st.gaps.filter(([g0, g1]) => g1 - g0 >= step).map((g) => ({ m: g[0], g }))].sort((x, y) => x.m - y.m || (x.g ? 1 : -1));
+    const gridOn = (S.mview || 'grid') === 'grid';
+    const slotList = st.shifts.flatMap(([o, c]) => { const r = []; for (let t = o; t + step <= c; t += step) r.push(t); return r; });
+    const pastT = (t) => day < t0 || (isToday && t < st.nowMin);
+    const hit = (a, t) => minsOf(a.starts_at) < t + step && (minsOf(a.ends_at) || 1440) > t;
+    // a no-show keeps its square once its time has passed, so the day reads as it really went
+    const apAt = (t) => live.find((a) => a.status !== 'no_show' && hit(a, t)) || (pastT(t) ? live.find((a) => a.status === 'no_show' && hit(a, t)) : undefined);
+    const sqMark = { done: '✓', no_show: '✕', confirmed: '', arrived: '' };
+    const postponed = of(day).filter((a) => a.status === 'cancelled' && a.cancelled_by === 'postponed');
+    const shutAt = (t) => st.blk.some(([x0, x1]) => x0 <= t && x1 >= t + step);
+    const hours = new Map(); slotList.forEach((t) => { const h = Math.floor(t / 60); if (!hours.has(h)) hours.set(h, []); hours.get(h).push(t); });
+    const sqTime = (t) => esc(minLabel(t).replace(/ [صم]$/, ''));
+    const grid = [...hours].map(([h, ts]) => `<div class="sq-h"><b>${esc(minLabel(h * 60).replace(':00', ''))}</b><div>${ts.map((t) => {
+      const a = apAt(t);
+      if (a) { const same = (x) => { const b = apAt(x); return b && b.id === a.id; };
+        const first = !same(t - step), second = !first && !same(t - 2 * step), alone = first && !same(t + step);
+        const nm = String(nameOf(a.contacts)).trim().split(/\s+/), fn = nm[0] || '', ln = nm.length > 1 ? nm[nm.length - 1] : '';
+        const txt = first ? (alone && ln ? `<b>${esc(fn)}</b><b>${esc(ln)}</b>` : `<b>${esc(fn)}</b>`) : second && ln ? `<b>${esc(ln)}</b>` : '<b>…</b>';
+        return `<button class="sq book st-${a.status} ${first ? '' : 'cont'} ${alone && ln ? 'two' : ''}" data-more-a="${a.id}" title="${esc(nameOf(a.contacts))}" style="--c:${svcColor(a.service_id)}">${first && sqMark[a.status] ? `<u>${sqMark[a.status]}</u>` : ''}<i>${sqTime(t)}</i>${txt}</button>`; }
+      if (shutAt(t)) return `<button class="sq shut" data-lock><i>${sqTime(t)}</i><b>🔒</b></button>`;
+      if (pastT(t)) return `<button class="sq past" disabled><i>${sqTime(t)}</i><b>·</b></button>`;
+      return `<button class="sq free" data-free="${at(day, hmStr(t))}"><i>${sqTime(t)}</i><b>＋</b></button>`; }).join('')}</div></div>`).join('');
+    const nBook = slotList.filter((t) => apAt(t)).length, nShut = slotList.filter((t) => !apAt(t) && shutAt(t)).length, nFree = slotList.filter((t) => !apAt(t) && !shutAt(t) && !(day < t0 || (isToday && t < st.nowMin))).length;
+    const gridHtml = slotList.length ? `<div class="sq-leg"><span><i class="f"></i>فاضي ${nFree}</span><span><i class="b"></i>محجوز ${nBook}</span><span><i class="s"></i>مغلق ${nShut}</span></div><div class="sq-leg sq-leg2"><span><u class="d">✓</u>حضرت ${live.filter((a) => a.status === 'done').length}</span><span><u class="n">✕</u>لم تحضر ${live.filter((a) => a.status === 'no_show').length}</span><span><u class="p">⏳</u>أجّلت ${postponed.length}</span></div><div class="sq-grid">${grid}</div>` : '';
     let nowDone = !isToday || st.closed;
     const tt = (iso) => { const [h, ap] = t12(iso).split(' '); return `<b>${esc(h)}</b><small>${esc(ap || '')}</small>`; };
     const rows = items.map((it) => {
@@ -287,8 +310,11 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
       <div class="m-days" id="m-days">${days.map((d) => { const x = stats[d]; return `<button data-day="${d}" class="${d === day ? 'on' : ''} ${d === t0 ? 'today' : ''} ${x.closed ? 'off' : ''}"><small>${d === t0 ? 'اليوم' : esc(fWk.format(new Date(at(d, '12:00'))))}</small><b>${fDn.format(new Date(at(d, '12:00')))}</b><span class="m-n ${x.live.length ? '' : 'z'}">${x.closed ? '🌿' : x.live.length || '·'}</span><i style="--f:${x.fill}%"></i></button>`; }).join('')}
         <label class="m-cal" aria-label="اختيار يوم">📆<input type="date" id="td-date" value="${day}"></label>
         ${day >= t0 ? '<button class="m-cal m-lock" data-lock aria-label="إغلاق وقت">🔒</button>' : ''}</div>
-      <div class="m-list">${rows || ''}${!items.length ? `<div class="m-empty">${st.closed ? '🌿<b>يوم إجازة</b>' : day < t0 ? '<b>ما كان فيه مواعيد</b>' : '🌸<b>اليوم فاضي</b><small>اضغطي ＋ لإضافة موعد</small>'}</div>` : ''}</div>
-      ${of(day).some((a) => a.status === 'cancelled') ? `<div class="m-cxl">ملغية: ${of(day).filter((a) => a.status === 'cancelled').map((a) => `${esc(t12(a.starts_at))} ${esc(nameOf(a.contacts))}`).join(' · ')}</div>` : ''}
+      <div class="m-vsw" id="m-vsw"><button data-mv="grid" class="${gridOn ? 'on' : ''}">▦ مربعات</button><button data-mv="list" class="${gridOn ? '' : 'on'}">☰ قائمة</button></div>
+      ${gridOn && slotList.length ? gridHtml : ''}
+      <div class="m-list" ${gridOn && slotList.length ? 'hidden' : ''}>${rows || ''}${!items.length ? `<div class="m-empty">${st.closed ? '🌿<b>يوم إجازة</b>' : day < t0 ? '<b>ما كان فيه مواعيد</b>' : '🌸<b>اليوم فاضي</b><small>اضغطي ＋ لإضافة موعد</small>'}</div>` : ''}</div>
+      ${postponed.length ? `<div class="m-pp"><b>⏳ أجّلت، اضغطي لاختيار وقت جديد:</b>${postponed.map((a) => `<button data-more-a="${a.id}">${esc(t12(a.starts_at))} · ${esc(nameOf(a.contacts))}</button>`).join('')}</div>` : ''}
+      ${of(day).some((a) => a.status === 'cancelled' && a.cancelled_by !== 'postponed') ? `<div class="m-cxl">ملغية: ${of(day).filter((a) => a.status === 'cancelled' && a.cancelled_by !== 'postponed').map((a) => `${esc(t12(a.starts_at))} ${esc(nameOf(a.contacts))}`).join(' · ')}</div>` : ''}
 </div>`;
     const go = (d) => { S.day = d; pageToday(el); };
     $$('[data-day]', el).forEach((b) => (b.onclick = () => go(b.dataset.day)));
@@ -296,6 +322,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     $('#td-date', el).onchange = (e) => e.target.value && go(e.target.value);
     $$('[data-free]', el).forEach((b) => (b.onclick = () => addAppt({ day, time: b.dataset.free })));
     $$('[data-lock]', el).forEach((b) => (b.onclick = () => lockForm(day)));
+    $$('#m-vsw button', el).forEach((b) => (b.onclick = () => { S.mview = b.dataset.mv; pageToday(el); }));
     $$('[data-done]', el).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); setStatus(list.find((a) => a.id === b.dataset.done), 'done'); }));
     $$('[data-more-a]', el).forEach((b) => (b.onclick = () => apptMenu(list.find((a) => a.id === b.dataset.moreA))));
   }
@@ -485,7 +512,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     }
     if (day === today() && st.nowMin > lo && st.nowMin < hi) html += `<div class="tl-now" style="top:${y(st.nowMin)}px"><span>الآن ${esc(minLabel(st.nowMin))}</span></div>`;
     const cancelled = appts.filter((x) => x.status === 'cancelled');
-    return html + '</div>' + (cancelled.length ? `<div class="cxl"><b>ملغية:</b> ${cancelled.map((a) => `<span class="cxl-i">${esc(t12(a.starts_at))} ${esc(nameOf(a.contacts))}${a.cancelled_by === 'auto' ? ' · لم تؤكد' : a.cancelled_by === 'patient' ? ' · ألغتها المريضة' : ''}</span>`).join('')}</div>` : '');
+    return html + '</div>' + (cancelled.length ? `<div class="cxl"><b>ملغية:</b> ${cancelled.map((a) => `<span class="cxl-i">${esc(t12(a.starts_at))} ${esc(nameOf(a.contacts))}${a.cancelled_by === 'auto' ? ' · لم تؤكد' : a.cancelled_by === 'patient' ? ' · ألغتها المريضة' : a.cancelled_by === 'postponed' ? ' · ⏳ أجّلت' : ''}</span>`).join('')}</div>` : '');
   }
   // ---------- agenda: like the paper book, days under each other, one line per appointment ----------
   function agendaView(day, appts, blocks) {
@@ -549,15 +576,30 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
       render();
     });
   }
+  const REVIEW_TEXT = 'شكراً لزيارتك {clinic} يا {name} 🌸\nرأيك يهمنا ويساعدنا نطوّر خدمتنا. نرجو تقييمك من 1 إلى 5 ⭐\n\n1️⃣ رأيك بالخدمة والجلسة؟\n2️⃣ رأيك بسرعة وسهولة الحجز؟\n3️⃣ رأيك بتجربتك معنا بشكل عام؟\n4️⃣ اقتراحاتك لتطوير الخدمة 💬\n\nاكتبي ردك هنا، وشكراً لوقتك 💕';
+  async function askReview(a) {
+    const c = a.contacts || {};
+    const first = String(nameOf(c)).trim();
+    const text = (S.settings.review_text || REVIEW_TEXT).replaceAll('{name}', first).replaceAll('{clinic}', S.settings.clinic_name || 'العيادة').replace(/ يا (?=\s)/, '');
+    if (windowOpen(c)) {
+      try { await api.fn('wa-send', { contact_id: a.contact_id, text }); toast('تم إرسال طلب التقييم ⭐'); return; } catch (_) { /* falls back to the phone's own WhatsApp */ }
+    }
+    // no open chat with the clinic number: open WhatsApp on this phone with the message ready, she presses send
+    window.open(waLink(c.phone, text), '_blank');
+    toast('اضغطي إرسال في الواتساب');
+  }
   function apptMenu(a) {
     const c = a.contacts || {};
+    const pp = a.status === 'cancelled' && a.cancelled_by === 'postponed';
     modal(`<h2>${esc(nameOf(c))}</h2>
       <p class="muted">${esc(fDate.format(new Date(a.starts_at)))} · ${esc(t12(a.starts_at))}<br>${esc((svcOf(a) || {}).name || '')} · <span class="ltr">${esc(phoneShow(c.phone))}</span></p>
       <div class="menu-list">
-        ${['booked', 'confirmed', 'arrived'].includes(a.status) ? '<div class="row"><button class="btn ok grow" data-a="done">✅ حضرت</button><button class="btn grow" data-a="noshow">ما حضرت</button></div>' : ''}
+        ${pp ? '<p class="pp-note">⏳ هذا الموعد مؤجّل، اختاري له وقتاً جديداً.</p>' : ''}
+        ${['booked', 'confirmed', 'arrived'].includes(a.status) ? '<div class="row st3"><button class="btn ok grow" data-a="done">✅ حضرت</button><button class="btn grow" data-a="noshow">✕ لم تحضر</button><button class="btn grow" data-a="postpone">⏳ أجّلت</button></div>' : ''}
+        <button class="btn rv" data-a="review">⭐ طلب تقييم</button>
         <button class="btn" data-a="chat">💬 فتح المحادثة</button>
         <a class="btn" href="tel:+${esc(c.phone)}">📞 اتصال</a>
-        <button class="btn" data-a="move">🕐 تغيير الوقت</button>
+        <button class="btn" data-a="move">${pp ? '🕐 اختيار وقت جديد' : '🕐 تغيير الوقت'}</button>
         ${['done', 'no_show', 'cancelled'].includes(a.status) ? '<button class="btn" data-a="booked">↩️ إرجاع إلى محجوز</button>' : '<button class="btn bad" data-a="cancel">✖️ إلغاء الموعد</button>'}
         <button class="btn" data-a="patient">👤 ملف المريضة</button>
       </div><div class="acts"><button class="btn" data-close>إغلاق</button></div>`,
@@ -565,6 +607,13 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
       $('[data-a="chat"]', m).onclick = () => { close(); location.hash = 'inbox/' + a.contact_id; };
       const db_ = $('[data-a="done"]', m); if (db_) db_.onclick = () => { close(); setStatus(a, 'done'); };
       const nb_ = $('[data-a="noshow"]', m); if (nb_) nb_.onclick = () => { close(); setStatus(a, 'no_show'); };
+      $('[data-a="review"]', m).onclick = () => { close(); askReview(a); };
+      const pb_ = $('[data-a="postpone"]', m);
+      if (pb_) pb_.onclick = async () => {
+        close();
+        if (!(await ask('تأجيل الموعد', `${esc(nameOf(c))} أجّلت موعدها؟ وقتها يرجع فاضياً، وتبقى في خانة "أجّلت" إلى أن تختاري لها وقتاً جديداً.`, 'أجّلت'))) return;
+        await guard(async () => { await api.update('appointments', a.id, { status: 'cancelled', cancelled_by: 'postponed' }); render(); }, 'تم التأجيل ⏳');
+      };
       $('[data-a="patient"]', m).onclick = () => { close(); location.hash = 'patient/' + a.contact_id; };
       $('[data-a="move"]', m).onclick = () => { close(); addAppt({ appt: a, contact: c, day: ymdOf(a.starts_at) }); };
       const cb = $('[data-a="cancel"]', m);
@@ -759,7 +808,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
         const keep = appt && appt.notes && !String(appt.notes).startsWith(XS) ? appt.notes : null; // a real note is never overwritten
         const notes = extra.length && !keep ? XS + extra.map((x) => x.name).join('، ') : keep;
         const same = appt && appt.service_id === s.id && (appt.notes || null) === notes;
-        if (appt) await api.update('appointments', appt.id, { service_id: s.id, starts_at: starts, ends_at: ends, price: same ? (appt.price ?? sum) : sum, notes });
+        if (appt) await api.update('appointments', appt.id, { service_id: s.id, starts_at: starts, ends_at: ends, price: same ? (appt.price ?? sum) : sum, notes, ...(appt.status === 'cancelled' && appt.cancelled_by === 'postponed' ? { status: 'booked', cancelled_by: null, cancelled_at: null } : {}) });
         else await api.insert('appointments', { contact_id: c.id, service_id: s.id, starts_at: starts, ends_at: ends, price: sum, notes, booked_via: 'manual', channel, created_by: S.me.id });
         close();
         toast(appt ? 'تم تغيير الوقت' : 'تم الحجز ✅');
@@ -1222,6 +1271,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
         <label class="f">رسالة الترحيب (مريضة جديدة)</label><textarea class="in" id="st-welcome" rows="4">${esc(st.welcome || '')}</textarea>
         <label class="f">الترحيب بالمريضة المسجلة · اكتبي {name} مكان اسمها</label><textarea class="in" id="st-wback" rows="4">${esc(st.welcome_back || '')}</textarea>
         <label class="f">ملاحظة تظهر للمريضة عند بداية الحجز</label><textarea class="in" id="st-bnote" rows="2" placeholder="ℹ️ مواعيد مندوبي الشركات الطبية (Medical Rep) تؤخذ عن طريق المنسقة حصراً، وأي حجز لهم من هنا يعتبر ملغياً.">${esc(st.booking_note || '')}</textarea>
+        <label class="f">رسالة طلب التقييم (زر ⭐ في الموعد)</label><textarea class="in" id="st-review" rows="4" placeholder="${esc(REVIEW_TEXT)}">${esc(st.review_text || '')}</textarea>
         <label class="f">سطر أوقات الدوام تحت الترحيب</label><input class="in" id="st-whours" value="${esc(st.welcome_hours || '')}">
         <label class="row"><input type="checkbox" id="st-wlogo" ${st.welcome_logo ? 'checked' : ''}> شعار العيادة فوق رسالة الترحيب</label>
         <div class="grid2"><div><label class="f">اسم العيادة</label><input class="in" id="st-name" value="${esc(st.clinic_name || '')}"></div>
@@ -1317,7 +1367,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     }, 'تم حفظ القواعد');
     $$('[data-ph]', el).forEach((x) => (x.onchange = () => { x.parentElement.className = 'ph-d p' + x.value; }));
     $('#st-save', el).onclick = () => guard(async () => {
-      const rows = { bot_enabled: $('#st-bot', el).checked ? 'true' : 'false', welcome: $('#st-welcome', el).value.trim(), welcome_back: $('#st-wback', el).value.trim(), welcome_hours: $('#st-whours', el).value.trim(), booking_note: $('#st-bnote', el).value.trim(), welcome_logo: $('#st-wlogo', el).checked ? LOGO_URL : '', clinic_name: $('#st-name', el).value.trim(), wa_number: normPhone($('#st-wa', el).value),
+      const rows = { bot_enabled: $('#st-bot', el).checked ? 'true' : 'false', welcome: $('#st-welcome', el).value.trim(), welcome_back: $('#st-wback', el).value.trim(), welcome_hours: $('#st-whours', el).value.trim(), booking_note: $('#st-bnote', el).value.trim(), review_text: $('#st-review', el).value.trim(), welcome_logo: $('#st-wlogo', el).checked ? LOGO_URL : '', clinic_name: $('#st-name', el).value.trim(), wa_number: normPhone($('#st-wa', el).value),
         address: $('#st-addr', el).value.trim(), location_url: $('#st-loc', el).value.trim(), lead_minutes: String(Number($('#st-lead', el).value) || 0), days_ahead: String(Number($('#st-ahead', el).value) || 14) };
       for (const [key, value] of Object.entries(rows)) await api.upsert('settings', { key, value }, 'key');
       await loadRef(); lastPage = null; render();
