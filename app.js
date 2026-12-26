@@ -268,7 +268,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     const hit = (a, t) => minsOf(a.starts_at) < t + step && (minsOf(a.ends_at) || 1440) > t;
     // a no-show keeps its square once its time has passed, so the day reads as it really went
     const apAt = (t) => live.find((a) => a.status !== 'no_show' && hit(a, t)) || (pastT(t) ? live.find((a) => a.status === 'no_show' && hit(a, t)) : undefined);
-    const sqMark = { done: '✓', no_show: '✕', confirmed: '', arrived: '' };
+    const sqMark = { done: '✓', no_show: '✕', confirmed: '★', arrived: '' };
     const postponed = of(day).filter((a) => a.status === 'cancelled' && a.cancelled_by === 'postponed');
     const shutAt = (t) => st.blk.some(([x0, x1]) => x0 <= t && x1 >= t + step);
     const hours = new Map(); slotList.forEach((t) => { const h = Math.floor(t / 60); if (!hours.has(h)) hours.set(h, []); hours.get(h).push(t); });
@@ -284,7 +284,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
       if (pastT(t)) return `<button class="sq past" disabled><i>${sqTime(t)}</i><b>·</b></button>`;
       return `<button class="sq free" data-free="${at(day, hmStr(t))}" data-sqk="${t}"><i>${sqTime(t)}</i><b>＋</b></button>`; }).join('')}</div></div>`).join('');
     const nBook = slotList.filter((t) => apAt(t)).length, nShut = slotList.filter((t) => !apAt(t) && shutAt(t)).length, nFree = slotList.filter((t) => !apAt(t) && !shutAt(t) && !(day < t0 || (isToday && t < st.nowMin))).length;
-    const gridHtml = slotList.length ? `<div class="sq-leg"><span><i class="f"></i>فاضي ${nFree}</span><span><i class="b"></i>محجوز ${nBook}</span><span><i class="s"></i>مغلق ${nShut}</span></div><div class="sq-leg sq-leg2"><span><u class="d">✓</u>حضرت ${live.filter((a) => a.status === 'done').length}</span><span><u class="n">✕</u>لم تحضر ${live.filter((a) => a.status === 'no_show').length}</span><span><u class="p">⏳</u>أجّلت ${postponed.length}</span></div><div class="sq-grid">${grid}</div>` : '';
+    const gridHtml = slotList.length ? `<div class="sq-leg"><span><i class="f"></i>فاضي ${nFree}</span><span><i class="b"></i>محجوز ${nBook}</span><span><i class="s"></i>مغلق ${nShut}</span></div><div class="sq-leg sq-leg2"><span><u class="c">★</u>مؤكد ${live.filter((a) => a.status === 'confirmed').length}</span><span><u class="d">✓</u>حضرت ${live.filter((a) => a.status === 'done').length}</span><span><u class="n">✕</u>لم تحضر ${live.filter((a) => a.status === 'no_show').length}</span><span><u class="p">⏳</u>أجّلت ${postponed.length}</span></div><div class="sq-grid">${grid}</div>` : '';
     let nowDone = !isToday || st.closed;
     const tt = (iso) => { const [h, ap] = t12(iso).split(' '); return `<b>${esc(h)}</b><small>${esc(ap || '')}</small>`; };
     const rows = items.map((it) => {
@@ -603,7 +603,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
       <p class="muted">${esc(fDate.format(new Date(a.starts_at)))} · ${esc(t12(a.starts_at))}<br>${esc((svcOf(a) || {}).name || '')} · <span class="ltr">${esc(phoneShow(c.phone))}</span></p>
       <div class="menu-list">
         ${pp ? '<p class="pp-note">⏳ هذا الموعد مؤجّل، اختاري له وقتاً جديداً.</p>' : ''}
-        ${['booked', 'confirmed', 'arrived'].includes(a.status) ? '<div class="row st3"><button class="btn ok grow" data-a="done">✅ حضرت</button><button class="btn grow" data-a="noshow">✕ لم تحضر</button><button class="btn grow" data-a="postpone">⏳ أجّلت</button></div>' : ''}
+        ${['booked', 'confirmed', 'arrived'].includes(a.status) ? `<div class="st4">${a.status === 'confirmed' ? '<button class="btn cf on" data-a="unconfirm">★ مؤكد (اضغطي للتراجع)</button>' : '<button class="btn cf" data-a="confirm">★ موعد مؤكد</button>'}<button class="btn ok" data-a="done">✅ حضرت</button><button class="btn" data-a="noshow">✕ لم تحضر</button><button class="btn" data-a="postpone">⏳ أجّلت</button></div>` : ''}
         <button class="btn rv" data-a="review">⭐ طلب تقييم</button>
         <button class="btn" data-a="chat">💬 فتح المحادثة</button>
         <a class="btn" href="tel:+${esc(c.phone)}">📞 اتصال</a>
@@ -616,6 +616,8 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
       const db_ = $('[data-a="done"]', m); if (db_) db_.onclick = () => { close(); setStatus(a, 'done'); };
       const nb_ = $('[data-a="noshow"]', m); if (nb_) nb_.onclick = () => { close(); setStatus(a, 'no_show'); };
       $('[data-a="review"]', m).onclick = () => { close(); askReview(a); };
+      const cf_ = $('[data-a="confirm"]', m); if (cf_) cf_.onclick = () => { close(); guard(async () => { await api.update('appointments', a.id, { status: 'confirmed' }); render(); }, 'تم تأكيد الموعد ★'); };
+      const uc_ = $('[data-a="unconfirm"]', m); if (uc_) uc_.onclick = () => { close(); guard(async () => { await api.update('appointments', a.id, { status: 'booked' }); render(); }, 'رجع غير مؤكد'); };
       const pb_ = $('[data-a="postpone"]', m);
       if (pb_) pb_.onclick = async () => {
         close();

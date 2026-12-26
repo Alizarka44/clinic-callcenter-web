@@ -734,3 +734,8 @@ textarea.in { width: 100%; resize: vertical; font: inherit; line-height: 1.6; }
 .sq-grid.locking .sq.free { border-style: dashed; border-color: #374151; background: #f8fafc; color: #374151; }
 .sq-grid.locking .sq.free b { font-size: 12px; }
 .sq.busy { opacity: .6; }
+
+/* v4.8: confirmed appointment */
+.st4 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .st4 .btn { margin: 0; white-space: nowrap; padding-inline: 6px; }
+.btn.cf { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; } .btn.cf.on { background: #1d4ed8; border-color: #1d4ed8; color: #fff; font-size: 13px; }
+.sq.st-confirmed u { background: #1d4ed8; font-size: 10px; } .sq-leg u.c { background: #1d4ed8; }
