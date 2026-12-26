@@ -148,7 +148,12 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
   const svc = (id) => S.services.find((s) => s.id === id);
   // one appointment can hold several services: the first is service_id, the rest are named in notes as "＋ B، C"
   const XS = '＋ ';
-  const svcOf = (a) => { const s = svc(a.service_id); return s && a.notes && String(a.notes).startsWith(XS) ? { ...s, name: s.name + ' ' + a.notes } : s; };
+  // a session the doctor writes by hand in the patient file (service as free text, date, price): a done appointment
+  // at 00:00 whose notes start with LOG. It never shows on the day boards and never blocks a time.
+  const LOG = '🧾 ';
+  const isLog = (a) => String(a.notes || '').startsWith(LOG);
+  const noLogs = (rows) => rows.filter((a) => !isLog(a));
+  const svcOf = (a) => { const s = svc(a.service_id); if (isLog(a)) return { ...(s || {}), name: String(a.notes).slice(LOG.length) }; return s && a.notes && String(a.notes).startsWith(XS) ? { ...s, name: s.name + ' ' + a.notes } : s; };
 
   /** free start times for a day, same rules as the WhatsApp assistant */
   async function freeTimes(day, duration, exceptId) {
@@ -246,7 +251,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     const first = addDays(t0, -1), last = addDays(t0, 14);
     const from = day < first ? day : first, to = day >= last ? addDays(day, 1) : last;
     const [list, blocks, waiting] = await Promise.all([
-      api.rows('appointments', { select: '*, contacts(id,name,wa_name,phone,last_inbound_at,strikes)', gte: { starts_at: dayStart(from) }, lt: { starts_at: dayStart(to) }, order: ['starts_at'] }),
+      api.rows('appointments', { select: '*, contacts(id,name,wa_name,phone,last_inbound_at,strikes)', gte: { starts_at: dayStart(from) }, lt: { starts_at: dayStart(to) }, order: ['starts_at'] }).then(noLogs),
       api.rows('blocks', { lt: { starts_at: dayStart(to) }, gt: { ends_at: dayStart(from) } }),
       api.rows('waitlist', { select: 'id', eq: { status: 'waiting' } }).catch(() => []),
     ]);
@@ -316,6 +321,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
       <div class="m-vsw" id="m-vsw"><button data-mv="grid" class="${gridOn ? 'on' : ''}">▦ مربعات</button><button data-mv="list" class="${gridOn ? '' : 'on'}">☰ قائمة</button></div>
       ${gridOn && slotList.length ? gridHtml : ''}
       <div class="m-list" ${gridOn && slotList.length ? 'hidden' : ''}>${rows || ''}${!items.length ? `<div class="m-empty">${st.closed ? '🌿<b>يوم إجازة</b>' : day < t0 ? '<b>ما كان فيه مواعيد</b>' : '🌸<b>اليوم فاضي</b><small>اضغطي ＋ لإضافة موعد</small>'}</div>` : ''}</div>
+      <button class="lkm inc" id="m-inc">💰 دخل اليوم والجلسات</button>
       ${postponed.length ? `<div class="m-pp"><b>⏳ أجّلت، اضغطي لاختيار وقت جديد:</b>${postponed.map((a) => `<button data-more-a="${a.id}">${esc(t12(a.starts_at))} · ${esc(nameOf(a.contacts))}</button>`).join('')}</div>` : ''}
       ${of(day).some((a) => a.status === 'cancelled' && a.cancelled_by !== 'postponed') ? `<div class="m-cxl">ملغية: ${of(day).filter((a) => a.status === 'cancelled' && a.cancelled_by !== 'postponed').map((a) => `${esc(t12(a.starts_at))} ${esc(nameOf(a.contacts))}`).join(' · ')}</div>` : ''}
 </div>`;
@@ -327,6 +333,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     $$('[data-lock]', el).forEach((b) => (b.onclick = () => lockForm(day)));
     // a closed square opens with one tap, straight from the board
     $$('.sq.shut', el).forEach((b) => (b.onclick = () => sqToggle(day, +b.dataset.sqk, b)));
+    $('#m-inc', el).onclick = () => dayIncome(day);
     const lo = $('#lkm-on', el); if (lo) lo.onclick = () => { S.lockMode = true; render(); };
     const lf = $('#lkm-off', el); if (lf) lf.onclick = () => { S.lockMode = false; render(); };
     if (S.lockMode) $('.sq-grid', el)?.classList.add('locking');
@@ -343,7 +350,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     const week = view === 'week';
     const from = day, to = addDays(day, week ? 7 : agenda ? 14 : 1);
     const [list, blocks, waiting] = await Promise.all([
-      api.rows('appointments', { select: '*, contacts(id,name,wa_name,phone,last_inbound_at,strikes)', gte: { starts_at: dayStart(from) }, lt: { starts_at: dayStart(to) }, order: ['starts_at'] }),
+      api.rows('appointments', { select: '*, contacts(id,name,wa_name,phone,last_inbound_at,strikes)', gte: { starts_at: dayStart(from) }, lt: { starts_at: dayStart(to) }, order: ['starts_at'] }).then(noLogs),
       api.rows('blocks', { lt: { starts_at: dayStart(to) }, gt: { ends_at: dayStart(from) } }),
       api.rows('waitlist', { select: 'id', eq: { status: 'waiting' } }).catch(() => []),
     ]);
@@ -604,6 +611,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
       <div class="menu-list">
         ${pp ? '<p class="pp-note">⏳ هذا الموعد مؤجّل، اختاري له وقتاً جديداً.</p>' : ''}
         ${['booked', 'confirmed', 'arrived'].includes(a.status) ? `<div class="st4">${a.status === 'confirmed' ? '<button class="btn cf on" data-a="unconfirm">★ مؤكد (اضغطي للتراجع)</button>' : '<button class="btn cf" data-a="confirm">★ موعد مؤكد</button>'}<button class="btn ok" data-a="done">✅ حضرت</button><button class="btn" data-a="noshow">✕ لم تحضر</button><button class="btn" data-a="postpone">⏳ أجّلت</button></div>` : ''}
+        <button class="btn" data-a="price">💰 السعر: ${a.price == null ? 'لم يُكتب' : money(a.price)} (تعديل)</button>
         <button class="btn rv" data-a="review">⭐ طلب تقييم</button>
         <button class="btn" data-a="chat">💬 فتح المحادثة</button>
         <a class="btn" href="tel:+${esc(c.phone)}">📞 اتصال</a>
@@ -616,6 +624,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
       const db_ = $('[data-a="done"]', m); if (db_) db_.onclick = () => { close(); setStatus(a, 'done'); };
       const nb_ = $('[data-a="noshow"]', m); if (nb_) nb_.onclick = () => { close(); setStatus(a, 'no_show'); };
       $('[data-a="review"]', m).onclick = () => { close(); askReview(a); };
+      $('[data-a="price"]', m).onclick = () => { close(); sessionForm(c, a, render); };
       const cf_ = $('[data-a="confirm"]', m); if (cf_) cf_.onclick = () => { close(); guard(async () => { await api.update('appointments', a.id, { status: 'confirmed' }); render(); }, 'تم تأكيد الموعد ★'); };
       const uc_ = $('[data-a="unconfirm"]', m); if (uc_) uc_.onclick = () => { close(); guard(async () => { await api.update('appointments', a.id, { status: 'booked' }); render(); }, 'رجع غير مؤكد'); };
       const pb_ = $('[data-a="postpone"]', m);
@@ -1212,6 +1221,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     const done = appts.filter((a) => a.status === 'done');
     el.innerHTML = `<div class="page-h"><button class="btn sm" id="pp-back">→ رجوع</button><h1>${esc(nameOf(c))}</h1><span class="sp"></span>
         <button class="btn wa" id="pp-chat">💬 المحادثة</button><button class="btn pri" id="pp-book">📅 حجز</button></div>
+      <button class="btn pri pp-add" id="pp-sess">🧾 تسجيل جلسة: الخدمة والتاريخ والسعر</button>
       <div class="kpis"><div class="kpi"><div class="v">${done.length}</div><div class="l">جلسات</div></div><div class="kpi"><div class="v">${appts.filter((a) => a.status === 'no_show').length}</div><div class="l">ما حضرت</div></div>
         <div class="kpi"><div class="v">${money(done.reduce((s, a) => s + Number(a.price || 0), 0))}</div><div class="l">المدفوع</div></div></div>
       <div class="card"><div class="grid2"><div><label class="f">الاسم</label><input class="in" id="pp-name" value="${esc(c.name || '')}" placeholder="${esc(c.wa_name || '')}"></div>
@@ -1223,12 +1233,80 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
           ${Number(c.strikes) ? '<button class="btn sm" id="pp-reset">تصفير</button>' : ''}</div>
         <label class="row muted"><input type="checkbox" id="pp-block" ${c.booking_blocked ? 'checked' : ''}> الحجز لها عن طريقي فقط (بدون حجز تلقائي)</label>
         <div class="acts"><button class="btn pri" id="pp-save">حفظ</button></div></div>
-      <div class="card"><h3>المواعيد (${appts.length})</h3>${appts.length ? appts.map((a) => `<div class="row" style="padding:5px 0;border-bottom:1px solid var(--line)"><span>${esc(fShort.format(new Date(a.starts_at)))} ${esc(t12(a.starts_at))}</span><span class="grow">${esc((svc(a.service_id) || {}).name || '')}</span><span class="chip st-${a.status}">${APPT[a.status]}</span></div>`).join('') : '<p class="muted">لا توجد</p>'}</div>`;
+      <div class="card"><h3>الجلسات والمواعيد (${appts.length})</h3>${appts.length ? appts.map((a) => `<button class="pp-row" data-sess="${a.id}"><span class="pp-d">${esc(fShort.format(new Date(a.starts_at)))}${isLog(a) ? '' : ' ' + esc(t12(a.starts_at))}</span><span class="grow">${esc((svcOf(a) || {}).name || '')}</span><b>${a.price == null ? '—' : money(a.price)}</b><span class="chip st-${a.status}">${a.status === 'cancelled' && a.cancelled_by === 'postponed' ? 'مؤجل' : APPT[a.status]}</span><i>✏️</i></button>`).join('') : '<p class="muted">لا توجد</p>'}</div>`;
     $('#pp-back', el).onclick = () => history.back();
     const rs_ = $('#pp-reset', el); if (rs_) rs_.onclick = () => guard(async () => { await api.update('contacts', c.id, { strikes: 0 }); pagePatient(el, id); }, 'تم تصفير الإنذارات');
     $('#pp-chat', el).onclick = () => (location.hash = 'inbox/' + c.id);
     $('#pp-book', el).onclick = () => addAppt({ contact: c, day: today() });
+    $('#pp-sess', el).onclick = () => sessionForm(c, null, () => pagePatient(el, id));
+    $$('[data-sess]', el).forEach((b) => (b.onclick = () => sessionForm(c, appts.find((a) => a.id === b.dataset.sess), () => pagePatient(el, id))));
     $('#pp-save', el).onclick = () => guard(async () => { await api.update('contacts', c.id, { name: $('#pp-name', el).value.trim() || null, notes: $('#pp-notes', el).value.trim() || null, opt_out: $('#pp-opt', el).checked, booking_blocked: $('#pp-block', el).checked }); }, 'تم الحفظ');
+  }
+
+  // ---------- a session written by hand (service, date, price), or the price of an existing appointment ----------
+  function sessionForm(c, a, after) {
+    const log = !a || isLog(a);
+    modal(`<h2>${a ? (log ? 'تعديل الجلسة' : 'سعر الجلسة') : '🧾 تسجيل جلسة'}</h2>
+      <p class="muted">${esc(nameOf(c))}</p>
+      <label class="f">الخدمة اللي سوتها</label>
+      <input class="in" id="ss-svc" list="ss-list" value="${esc(a ? (svcOf(a) || {}).name || '' : '')}" placeholder="اكتبيها أو اختاري من القائمة" ${log ? '' : 'disabled'}>
+      <datalist id="ss-list">${S.services.filter((x) => x.active !== false).map((x) => `<option value="${esc(x.name)}">`).join('')}</datalist>
+      <div class="grid2"><div><label class="f">تاريخ الإجراء</label><input type="date" class="in" id="ss-day" value="${a ? ymdOf(a.starts_at) : today()}" ${log ? '' : 'disabled'}></div>
+        <div><label class="f">سعر الجلسة (ر.س)</label><input class="in ltr" id="ss-price" inputmode="decimal" value="${a && a.price != null ? Number(a.price) : ''}" placeholder="0"></div></div>
+      ${a && !log && a.status !== 'done' ? '<label class="row muted" style="margin-top:8px"><input type="checkbox" id="ss-done" checked> تسجيلها حضرت ✅ (تدخل في دخل اليوم)</label>' : ''}
+      <div class="acts">${a && log ? '<button class="btn bad" id="ss-del">حذف</button>' : ''}<button class="btn" data-close>إلغاء</button><button class="btn pri" id="ss-save">حفظ</button></div>`,
+    (m, close) => {
+      const sv = $('#ss-svc', m); if (!a) setTimeout(() => sv.focus(), 100);
+      sv.onchange = () => { const x = S.services.find((y) => y.name === sv.value.trim()); const p = $('#ss-price', m); if (x && x.price != null && !p.value) p.value = Number(x.price); };
+      $('#ss-save', m).onclick = () => guard(async () => {
+        const raw = $('#ss-price', m).value.trim().replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(',', '.');
+        const price = raw === '' ? null : Number(raw);
+        if (price != null && !(price >= 0)) throw new Error('اكتبي السعر أرقام فقط');
+        if (log) {
+          const name = sv.value.trim(), day = $('#ss-day', m).value;
+          if (!name) throw new Error('اكتبي الخدمة');
+          if (!day) throw new Error('اختاري التاريخ');
+          const x = S.services.find((y) => y.name === name);
+          const row = { service_id: x ? x.id : null, starts_at: dayStart(day), ends_at: new Date(new Date(dayStart(day)).getTime() + 5 * 60000).toISOString(), status: 'done', price, notes: LOG + name };
+          if (a) await api.update('appointments', a.id, row); else await api.insert('appointments', { ...row, contact_id: c.id });
+        } else {
+          const d = $('#ss-done', m);
+          await api.update('appointments', a.id, { price, ...(d && d.checked ? { status: 'done' } : {}) });
+        }
+        close(); if (after) after();
+      }, 'تم الحفظ ✅');
+      const del = $('#ss-del', m);
+      if (del) del.onclick = async () => { if (!(await ask('حذف الجلسة', 'تنحذف هذه الجلسة من ملف المريضة ومن الدخل.', 'حذف'))) return; await guard(async () => { await api.remove('appointments', a.id); close(); if (after) after(); }, 'تم الحذف'); };
+    });
+  }
+
+  // ---------- end of day: income per patient with her services, and the total ----------
+  function dayIncome(day0) {
+    modal(`<h2>💰 دخل اليوم</h2>
+      <div class="row"><input type="date" class="in" id="di-day" value="${day0}" style="width:auto"><span class="muted" id="di-dn"></span></div>
+      <div id="di-body"><div class="empty">…</div></div>
+      <div class="acts"><button class="btn" id="di-copy">📋 نسخ</button><button class="btn pri" data-close>تم</button></div>`,
+    (m) => {
+      let text = '';
+      async function load() {
+        const day = $('#di-day', m).value || day0;
+        $('#di-dn', m).textContent = dayName(day);
+        const rows = (await api.rows('appointments', { select: '*, contacts(id,name,wa_name,phone)', gte: { starts_at: dayStart(day) }, lt: { starts_at: dayStart(addDays(day, 1)) }, order: ['starts_at'] })).filter((a) => a.status === 'done');
+        const by = new Map();
+        rows.forEach((a) => { if (!by.has(a.contact_id)) by.set(a.contact_id, { c: a.contacts || {}, list: [] }); by.get(a.contact_id).list.push(a); });
+        const sum = (l) => l.reduce((t, a) => t + Number(a.price || 0), 0);
+        const total = sum(rows), noPrice = rows.filter((a) => a.price == null).length;
+        $('#di-body', m).innerHTML = rows.length ? `<div class="di-tot"><div><b>${money(total)}</b><small>إجمالي الدخل</small></div><div><b>${by.size}</b><small>مريضة</small></div><div><b>${rows.length}</b><small>جلسة</small></div></div>
+          ${noPrice ? `<p class="di-warn">⚠️ ${noPrice} جلسة بدون سعر، اضغطي عليها واكتبي السعر.</p>` : ''}
+          ${[...by.values()].map((g) => `<div class="di-p"><div class="di-ph"><b>${esc(nameOf(g.c))}</b><b>${money(sum(g.list))}</b></div>${g.list.map((a) => `<button class="di-r" data-di="${a.id}"><span class="grow">${esc((svcOf(a) || {}).name || 'جلسة')}</span><span>${a.price == null ? '<em>بدون سعر</em>' : money(a.price)}</span></button>`).join('')}</div>`).join('')}`
+          : '<div class="empty">ما فيه جلسات مسجلة "حضرت" في هذا اليوم.<br><span class="muted">سجّلي حضرت على الموعد، أو سجّلي الجلسة من ملف المريضة.</span></div>';
+        text = `💰 دخل ${dayName(day)}\n` + [...by.values()].map((g) => `• ${nameOf(g.c)}: ${g.list.map((a) => `${(svcOf(a) || {}).name || 'جلسة'} ${a.price == null ? '؟' : Number(a.price)}`).join(' + ')} = ${money(sum(g.list))}`).join('\n') + `\nالإجمالي: ${money(total)} (${by.size} مريضة، ${rows.length} جلسة)`;
+        $$('[data-di]', m).forEach((b) => (b.onclick = () => { const a = rows.find((x) => x.id === b.dataset.di); sessionForm(a.contacts || {}, a, load); }));
+      }
+      $('#di-day', m).onchange = load;
+      $('#di-copy', m).onclick = async () => { try { await navigator.clipboard.writeText(text); toast('تم النسخ'); } catch (_) { toast('ما قدرت أنسخ', true); } };
+      load();
+    });
   }
 
   // ================================================================== REPORTS
@@ -1241,7 +1319,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     const r = r0 || {}, b = b0 || {};
     const total = (b.bot || 0) + (b.manual || 0);
     const bars = (obj, lab) => { const e = Object.entries(obj || {}).sort((x, y) => y[1] - x[1]); const max = Math.max(1, ...e.map((x) => x[1])); return e.length ? `<div class="bars">${e.map(([k, v]) => `<div class="b"><span>${esc(lab(k))}</span><div class="track"><div class="fill" style="width:${(v / max) * 100}%"></div></div><b>${v}</b></div>`).join('')}</div>` : '<p class="muted">لا توجد بيانات</p>'; };
-    el.innerHTML = `<div class="page-h"><h1>التقارير</h1><span class="sp"></span><div class="tabs" id="rp">${[['week', 'آخر 7 أيام'], ['month', 'هذا الشهر'], ['last', 'الشهر الماضي']].map(([k, l]) => `<button data-p="${k}" class="${S.report === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    el.innerHTML = `<div class="page-h"><h1>التقارير</h1><span class="sp"></span><button class="btn pri" id="rp-inc">💰 دخل اليوم</button><div class="tabs" id="rp">${[['week', 'آخر 7 أيام'], ['month', 'هذا الشهر'], ['last', 'الشهر الماضي']].map(([k, l]) => `<button data-p="${k}" class="${S.report === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       <div class="kpis">
         <div class="kpi hl"><div class="v">${b.bot || 0}</div><div class="l">حجز تلقائي من الواتساب${total ? ` (${Math.round(((b.bot || 0) / total) * 100)}%)` : ''}</div></div>
         <div class="kpi"><div class="v">${total}</div><div class="l">كل المواعيد</div></div>
@@ -1256,6 +1334,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
         <div class="card" style="margin-top:0"><h3>المواعيد حسب الخدمة</h3>${bars(r.by_service, (k) => k)}</div>
       </div>`;
     $$('#rp button', el).forEach((x) => (x.onclick = () => { S.report = x.dataset.p; render(); }));
+    $('#rp-inc', el).onclick = () => dayIncome(today());
   }
 
   // ================================================================== LINKS
