@@ -752,3 +752,8 @@ textarea.in { width: 100%; resize: vertical; font: inherit; line-height: 1.6; }
 .di-ph { display: flex; justify-content: space-between; gap: 8px; padding-bottom: 4px; }
 .di-r { display: flex; gap: 8px; width: 100%; font: inherit; font-size: 13.5px; color: #475569; background: none; border: 0; border-top: 1px dashed var(--line); padding: 7px 0; text-align: start; cursor: pointer; }
 .di-r em { color: #b45309; font-style: normal; }
+
+/* v5.0: edit service + price, income button on top */
+.m-tools { display: flex; gap: 8px; margin: 4px 0 10px; } .m-tools .lkm { margin: 0; flex: 1; padding: 12px 6px; }
+.btn.ed { background: #f0fdfa; border-color: #5eead4; color: #115e59; } .btn.ed small { display: block; font-weight: 500; font-size: 12px; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ss-tip { font-size: 12px; margin: 4px 0 0; }
