@@ -65,6 +65,16 @@
       async upsert(table, row, onConflict) { return err(await sb.from(table).upsert(row, { onConflict }).select()); },
       async remove(table, id) { err(await sb.from(table).delete().eq('id', id)); },
       async rpc(name, args) { return err(await sb.rpc(name, args)); },
+      // a PDF made in the app: kept in the clinic's private storage, opened through a link that lasts 10 minutes
+      async savePdf(name, blob) {
+        const { data: u } = await sb.auth.getUser();
+        const path = `${u.user.id}/${Date.now()}.pdf`;
+        const up = await sb.storage.from('reports').upload(path, blob, { contentType: 'application/pdf', upsert: true });
+        if (up.error) throw up.error;
+        const s = await sb.storage.from('reports').createSignedUrl(path, 600, { download: name });
+        if (s.error) throw s.error;
+        return s.data.signedUrl;
+      },
       async fn(name, body) {
         const r = await sb.functions.invoke(name, { body });
         if (r.error) {

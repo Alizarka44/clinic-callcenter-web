@@ -757,3 +757,22 @@ textarea.in { width: 100%; resize: vertical; font: inherit; line-height: 1.6; }
 .m-tools { display: flex; gap: 8px; margin: 4px 0 10px; } .m-tools .lkm { margin: 0; flex: 1; padding: 12px 6px; }
 .btn.ed { background: #f0fdfa; border-color: #5eead4; color: #115e59; } .btn.ed small { display: block; font-weight: 500; font-size: 12px; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ss-tip { font-size: 12px; margin: 4px 0 0; }
+
+/* v5.1: PDF pages + month income */
+.m-tools .lkm { font-size: 13.5px; white-space: nowrap; }
+.mi-h { font-size: 14px; margin: 12px 0 2px; color: #334155; } .di-r b { white-space: nowrap; color: #065f46; }
+.pdf-page { width: 794px; height: 1123px; box-sizing: border-box; padding: 34px 38px 40px; background: #fff; color: #111827; font-family: inherit; position: relative; }
+.pdf-head { display: flex; align-items: center; gap: 16px; border-bottom: 3px solid #07482d; padding-bottom: 12px; margin-bottom: 12px; }
+.pdf-head img { width: 76px; height: 76px; border-radius: 14px; object-fit: cover; }
+.pdf-head h1 { margin: 0; font-size: 20px; color: #07482d; } .pdf-head h2 { margin: 2px 0 0; font-size: 17px; } .pdf-head p { margin: 2px 0 0; color: #475569; font-size: 14px; }
+.pdf-sum { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.pdf-sum span { border: 1px solid #cbd5e1; border-radius: 10px; padding: 5px 11px; font-size: 13px; background: #f8fafc; } .pdf-sum b { font-size: 15px; margin-inline-start: 4px; }
+.pdf-t { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.pdf-t th { background: #07482d; color: #fff; padding: 8px 6px; text-align: start; font-weight: 700; }
+.pdf-t td { padding: 0 6px; height: 36px; border-bottom: 1px solid #e2e8f0; vertical-align: middle; } .pdf-t tr:nth-child(even) td { background: #f8fafc; }
+.pdf-t td.nw { white-space: nowrap; } .pdf-t tr.cx td b, .pdf-t tr.pp td b { color: #94a3b8; }
+.pdf-st { display: inline-block; border-radius: 999px; padding: 3px 12px; font-weight: 700; font-size: 12.5px; white-space: nowrap; }
+.pdf-st.cf, .pdf-sum .cf { background: #dbeafe; color: #1d4ed8; } .pdf-st.nr, .pdf-sum .nr { background: #fef3c7; color: #92400e; } .pdf-st.cx, .pdf-sum .cx { background: #fee2e2; color: #b91c1c; }
+.pdf-st.pp, .pdf-sum .pp { background: #ffedd5; color: #9a3412; } .pdf-st.dn, .pdf-sum .dn { background: #dcfce7; color: #166534; } .pdf-st.ns, .pdf-sum .ns { background: #e2e8f0; color: #475569; }
+.pdf-empty { text-align: center; color: #64748b; height: 80px; } .pdf-h3 { margin: 4px 0 8px; font-size: 16px; }
+.pdf-foot { position: absolute; bottom: 14px; inset-inline: 38px; text-align: center; font-size: 11px; color: #94a3b8; }

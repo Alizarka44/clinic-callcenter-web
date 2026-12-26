@@ -319,7 +319,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
         ${day >= t0 ? '<button class="m-cal m-lock" data-lock aria-label="إغلاق وقت">🔒</button>' : ''}</div>
       ${gridOn && slotList.length && day >= t0 && S.lockMode
         ? '<div class="lkm on"><span>🔒 اضغطي على أي وقت: الفاضي ينقفل، والمقفول ينفتح</span><button id="lkm-off">تم ✓</button></div>'
-        : `<div class="m-tools"><button class="lkm inc" id="m-inc">💰 دخل اليوم</button>${gridOn && slotList.length && day >= t0 ? '<button class="lkm" id="lkm-on">🔒 قفل أوقات</button>' : ''}</div>`}
+        : `<div class="m-tools"><button class="lkm inc" id="m-inc">💰 الدخل</button>${gridOn && slotList.length && day >= t0 ? '<button class="lkm" id="lkm-on">🔒 قفل</button>' : ''}<button class="lkm" id="m-pdf">🖨️ طباعة PDF</button></div>`}
       <div class="m-vsw" id="m-vsw"><button data-mv="grid" class="${gridOn ? 'on' : ''}">▦ مربعات</button><button data-mv="list" class="${gridOn ? '' : 'on'}">☰ قائمة</button></div>
       ${gridOn && slotList.length ? gridHtml : ''}
       <div class="m-list" ${gridOn && slotList.length ? 'hidden' : ''}>${rows || ''}${!items.length ? `<div class="m-empty">${st.closed ? '🌿<b>يوم إجازة</b>' : day < t0 ? '<b>ما كان فيه مواعيد</b>' : '🌸<b>اليوم فاضي</b><small>اضغطي ＋ لإضافة موعد</small>'}</div>` : ''}</div>
@@ -335,6 +335,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     // a closed square opens with one tap, straight from the board
     $$('.sq.shut', el).forEach((b) => (b.onclick = () => sqToggle(day, +b.dataset.sqk, b)));
     const mi = $('#m-inc', el); if (mi) mi.onclick = () => dayIncome(day);
+    const mp = $('#m-pdf', el); if (mp) mp.onclick = () => printDay(day);
     const lo = $('#lkm-on', el); if (lo) lo.onclick = () => { S.lockMode = true; render(); };
     const lf = $('#lkm-off', el); if (lf) lf.onclick = () => { S.lockMode = false; render(); };
     if (S.lockMode) $('.sq-grid', el)?.classList.add('locking');
@@ -1290,7 +1291,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     modal(`<h2>💰 دخل اليوم</h2>
       <div class="row"><input type="date" class="in" id="di-day" value="${day0}" style="width:auto"><span class="muted" id="di-dn"></span></div>
       <div id="di-body"><div class="empty">…</div></div>
-      <div class="acts"><button class="btn" id="di-copy">📋 نسخ</button><button class="btn pri" data-close>تم</button></div>`,
+      <div class="acts"><button class="btn" id="di-month">📅 دخل الشهر</button><button class="btn" id="di-copy">📋 نسخ</button><button class="btn pri" data-close>تم</button></div>`,
     (m) => {
       let text = '';
       async function load() {
@@ -1309,7 +1310,94 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
         $$('[data-di]', m).forEach((b) => (b.onclick = () => { const a = rows.find((x) => x.id === b.dataset.di); sessionForm(a.contacts || {}, a, load); }));
       }
       $('#di-day', m).onchange = load;
+      $('#di-month', m).onclick = () => monthIncome(($('#di-day', m).value || day0).slice(0, 7));
       $('#di-copy', m).onclick = async () => { try { await navigator.clipboard.writeText(text); toast('تم النسخ'); } catch (_) { toast('ما قدرت أنسخ', true); } };
+      load();
+    });
+  }
+
+  // ---------- PDF: pages are drawn as HTML (Arabic shapes correctly), turned into images, then into an A4 file ----------
+  const loadJs = (src, ok) => (ok() ? Promise.resolve() : new Promise((res, rej) => { const t = document.createElement('script'); t.src = src; t.onload = res; t.onerror = () => rej(new Error('تعذر تحميل أداة الطباعة، تأكدي من الإنترنت')); document.head.appendChild(t); }));
+  async function makePdf(pages) {
+    await loadJs('vendor/html2canvas.js', () => !!window.html2canvas); await loadJs('vendor/jspdf.js', () => !!window.jspdf);
+    const pdf = new window.jspdf.jsPDF({ unit: 'pt', format: 'a4', compress: true });
+    const W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight();
+    const host = document.createElement('div'); host.style.cssText = 'position:fixed;left:-10000px;top:0;'; document.body.appendChild(host);
+    try {
+      for (let i = 0; i < pages.length; i++) {
+        host.innerHTML = `<div class="pdf-page" dir="rtl">${pages[i]}<div class="pdf-foot">صفحة ${i + 1} من ${pages.length}</div></div>`;
+        const cv = await window.html2canvas(host.firstChild, { scale: 2, backgroundColor: '#ffffff', logging: false });
+        if (i) pdf.addPage();
+        pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, W, H);
+      }
+    } finally { host.remove(); }
+    return pdf.output('blob');
+  }
+  // browser: a normal download. Inside the Android app a page cannot save a file, so the file goes to the clinic's
+  // private storage and opens through a short-lived link in the phone's browser, which downloads it.
+  async function deliverPdf(blob, name) {
+    let url = null;
+    if (inApp() && api.savePdf) url = await api.savePdf(name, blob);
+    if (url) { window.open(url, '_blank'); }
+    else { const u = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); url = u; }
+    modal(`<h2>✅ الملف جاهز</h2><p class="muted">${esc(name)}</p><p>إذا ما انفتح لحاله اضغطي الزر:</p>
+      <div class="menu-list"><a class="btn pri" href="${esc(url)}" target="_blank" rel="noopener" download="${esc(name)}">📄 فتح الملف</a></div>
+      <div class="acts"><button class="btn" data-close>إغلاق</button></div>`);
+  }
+  const pdfHead = (title, sub) => `<div class="pdf-head"><img src="clinic-logo.jpg" alt=""><div><h1>${esc(S.settings.clinic_name || 'العيادة')}</h1><h2>${esc(title)}</h2><p>${esc(sub)}</p></div></div>`;
+  const chunk = (arr, n) => { const r = []; for (let i = 0; i < arr.length; i += n) r.push(arr.slice(i, i + n)); return r.length ? r : [[]]; };
+  const stPrint = (a) => (a.status === 'cancelled' ? (a.cancelled_by === 'postponed' ? ['مؤجل', 'pp'] : ['ملغي', 'cx']) : a.status === 'booked' ? ['لم يتم الرد', 'nr'] : a.status === 'confirmed' ? ['مؤكد', 'cf'] : a.status === 'done' ? ['حضرت', 'dn'] : a.status === 'no_show' ? ['لم تحضر', 'ns'] : [APPT[a.status] || a.status, 'cf']);
+  async function printDay(day) {
+    toast('جاري تجهيز الملف…');
+    await guard(async () => {
+      const rows = noLogs(await api.rows('appointments', { select: '*, contacts(id,name,wa_name,phone)', gte: { starts_at: dayStart(day) }, lt: { starts_at: dayStart(addDays(day, 1)) }, order: ['starts_at'] }));
+      const n = (k) => rows.filter((a) => stPrint(a)[1] === k).length;
+      const sum = `<div class="pdf-sum"><span>الكل <b>${rows.length}</b></span><span class="cf">مؤكد <b>${n('cf')}</b></span><span class="nr">لم يتم الرد <b>${n('nr')}</b></span><span class="cx">ملغي <b>${n('cx')}</b></span><span class="pp">مؤجل <b>${n('pp')}</b></span><span class="dn">حضرت <b>${n('dn')}</b></span><span class="ns">لم تحضر <b>${n('ns')}</b></span></div>`;
+      const parts = chunk(rows, 22);
+      const pages = parts.map((part, pi) => `${pdfHead('مواعيد اليوم', fDate.format(new Date(at(day, '12:00'))) + ' ' + day.slice(0, 4))}${pi ? '' : sum}
+        <table class="pdf-t"><thead><tr><th>#</th><th>الوقت</th><th>الاسم</th><th>الجوال</th><th>الخدمة</th><th>حالة الحجز</th></tr></thead><tbody>
+        ${part.map((a, i) => { const [l, k] = stPrint(a); return `<tr class="${k}"><td>${pi * 22 + i + 1}</td><td class="nw">${esc(t12(a.starts_at))}</td><td><b>${esc(nameOf(a.contacts))}</b></td><td class="nw"><span dir="ltr">${esc(phoneShow((a.contacts || {}).phone))}</span></td><td>${esc((svcOf(a) || {}).name || '')}</td><td><span class="pdf-st ${k}">${l}</span></td></tr>`; }).join('') || '<tr><td colspan="6" class="pdf-empty">لا توجد مواعيد في هذا اليوم</td></tr>'}
+        </tbody></table>`);
+      await deliverPdf(await makePdf(pages), `appointments-${day}.pdf`);
+    });
+  }
+
+  // ---------- income of a month: total, each day, each service ----------
+  function monthIncome(ym0) {
+    modal(`<h2>📅 الدخل الشهري</h2>
+      <div class="row"><input type="month" class="in" id="mi-m" value="${ym0}" style="width:auto"></div>
+      <div id="mi-body"><div class="empty">…</div></div>
+      <div class="acts"><button class="btn" id="mi-pdf">🖨️ PDF</button><button class="btn pri" data-close>تم</button></div>`,
+    (m) => {
+      let data = null;
+      const fMon = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', { timeZone: TZ, month: 'long', year: 'numeric' });
+      async function load() {
+        const ym = $('#mi-m', m).value || ym0; const first = ym + '-01';
+        const [yy, mm] = ym.split('-').map(Number); const next = `${mm === 12 ? yy + 1 : yy}-${String(mm === 12 ? 1 : mm + 1).padStart(2, '0')}-01`;
+        const rows = (await api.rows('appointments', { select: '*, contacts(id,name,wa_name,phone)', gte: { starts_at: dayStart(first) }, lt: { starts_at: dayStart(next) }, order: ['starts_at'], limit: 5000 })).filter((a) => a.status === 'done');
+        const sum = (l) => l.reduce((t, a) => t + Number(a.price || 0), 0);
+        const group = (key) => { const g = new Map(); rows.forEach((a) => { const k = key(a); if (!g.has(k)) g.set(k, []); g.get(k).push(a); }); return [...g]; };
+        const days = group((a) => ymdOf(a.starts_at)), svcs = group((a) => (svcOf(a) || {}).name || 'جلسة').sort((x, y) => sum(y[1]) - sum(x[1]));
+        const total = sum(rows), pts = new Set(rows.map((a) => a.contact_id)).size;
+        data = { ym, label: fMon.format(new Date(at(first, '12:00'))), rows, days, svcs, total, pts, sum };
+        $('#mi-body', m).innerHTML = rows.length ? `<div class="di-tot"><div><b>${money(total)}</b><small>دخل ${esc(data.label)}</small></div><div><b>${pts}</b><small>مريضة</small></div><div><b>${rows.length}</b><small>جلسة</small></div></div>
+          <p class="muted" style="margin:0 0 8px">متوسط اليوم: <b>${money(Math.round(total / days.length))}</b> · أيام العمل: <b>${days.length}</b></p>
+          <h3 class="mi-h">حسب اليوم</h3>${days.map(([d, l]) => `<button class="di-r mi-d" data-d="${d}"><span class="grow">${esc(fDate.format(new Date(at(d, '12:00'))))}</span><span>${l.length} جلسة</span><b>${money(sum(l))}</b></button>`).join('')}
+          <h3 class="mi-h">حسب الخدمة</h3>${svcs.map(([k, l]) => `<div class="di-r"><span class="grow">${esc(k)}</span><span>${l.length}</span><b>${money(sum(l))}</b></div>`).join('')}`
+          : '<div class="empty">ما فيه جلسات مسجلة "حضرت" في هذا الشهر.</div>';
+        $$('.mi-d', m).forEach((b) => (b.onclick = () => dayIncome(b.dataset.d)));
+      }
+      $('#mi-m', m).onchange = load;
+      $('#mi-pdf', m).onclick = () => guard(async () => {
+        if (!data || !data.rows.length) throw new Error('ما فيه بيانات للطباعة');
+        toast('جاري تجهيز الملف…');
+        const d = data, head = pdfHead('الدخل الشهري', d.label);
+        const top = `<div class="pdf-sum"><span class="dn">إجمالي الدخل <b>${money(d.total)}</b></span><span>الجلسات <b>${d.rows.length}</b></span><span>المريضات <b>${d.pts}</b></span><span>أيام العمل <b>${d.days.length}</b></span></div>`;
+        const tDays = (part) => `<table class="pdf-t"><thead><tr><th>اليوم</th><th>عدد الجلسات</th><th>الدخل</th></tr></thead><tbody>${part.map(([x, l]) => `<tr><td>${esc(fDate.format(new Date(at(x, '12:00'))))}</td><td>${l.length}</td><td><b>${money(d.sum(l))}</b></td></tr>`).join('')}</tbody></table>`;
+        const tSvc = `<h3 class="pdf-h3">حسب الخدمة</h3><table class="pdf-t"><thead><tr><th>الخدمة</th><th>عدد الجلسات</th><th>الدخل</th></tr></thead><tbody>${d.svcs.slice(0, 24).map(([k, l]) => `<tr><td>${esc(k)}</td><td>${l.length}</td><td><b>${money(d.sum(l))}</b></td></tr>`).join('')}</tbody></table>`;
+        const pages = chunk(d.days, 24).map((part, i) => head + (i ? '' : top) + tDays(part)); pages.push(head + tSvc);
+        await deliverPdf(await makePdf(pages), `income-${d.ym}.pdf`);
+      });
       load();
     });
   }
@@ -1324,7 +1412,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     const r = r0 || {}, b = b0 || {};
     const total = (b.bot || 0) + (b.manual || 0);
     const bars = (obj, lab) => { const e = Object.entries(obj || {}).sort((x, y) => y[1] - x[1]); const max = Math.max(1, ...e.map((x) => x[1])); return e.length ? `<div class="bars">${e.map(([k, v]) => `<div class="b"><span>${esc(lab(k))}</span><div class="track"><div class="fill" style="width:${(v / max) * 100}%"></div></div><b>${v}</b></div>`).join('')}</div>` : '<p class="muted">لا توجد بيانات</p>'; };
-    el.innerHTML = `<div class="page-h"><h1>التقارير</h1><span class="sp"></span><button class="btn pri" id="rp-inc">💰 دخل اليوم</button><div class="tabs" id="rp">${[['week', 'آخر 7 أيام'], ['month', 'هذا الشهر'], ['last', 'الشهر الماضي']].map(([k, l]) => `<button data-p="${k}" class="${S.report === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    el.innerHTML = `<div class="page-h"><h1>التقارير</h1><span class="sp"></span><button class="btn pri" id="rp-inc">💰 دخل اليوم</button><button class="btn pri" id="rp-month">📅 الدخل الشهري</button><button class="btn" id="rp-pdf">🖨️ مواعيد اليوم PDF</button><div class="tabs" id="rp">${[['week', 'آخر 7 أيام'], ['month', 'هذا الشهر'], ['last', 'الشهر الماضي']].map(([k, l]) => `<button data-p="${k}" class="${S.report === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       <div class="kpis">
         <div class="kpi hl"><div class="v">${b.bot || 0}</div><div class="l">حجز تلقائي من الواتساب${total ? ` (${Math.round(((b.bot || 0) / total) * 100)}%)` : ''}</div></div>
         <div class="kpi"><div class="v">${total}</div><div class="l">كل المواعيد</div></div>
@@ -1340,6 +1428,8 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
       </div>`;
     $$('#rp button', el).forEach((x) => (x.onclick = () => { S.report = x.dataset.p; render(); }));
     $('#rp-inc', el).onclick = () => dayIncome(today());
+    $('#rp-month', el).onclick = () => monthIncome(today().slice(0, 7));
+    $('#rp-pdf', el).onclick = () => printDay(S.day || today());
   }
 
   // ================================================================== LINKS
