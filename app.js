@@ -73,9 +73,11 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     return DAYS[dowOf(ymd)];
   }
   const windowOpen = (c) => c && c.last_inbound_at && Date.now() - new Date(c.last_inbound_at).getTime() < 24 * 3600 * 1000;
+  const isNet = (e) => /Failed to fetch|NetworkError|Load failed|network|timeout|ERR_/i.test(String((e && e.message) || e || ''));
   function errText(e) {
     const m = (e && (e.code || e.message)) || ''; const all = String((e && e.code) || '') + ' ' + String((e && e.message) || '');
     if (all.includes('DOUBLE_BOOKING')) return 'يوجد موعد آخر في نفس الوقت';
+    if (isNet(e)) return 'الإنترنت ضعيف أو مقطوع، حاولي مرة ثانية';
     if (m === 'WINDOW_CLOSED') return 'مرّ أكثر من 24 ساعة على آخر رسالة من المريضة، استخدمي قالب المتابعة';
     if (m.includes('contacts_phone_key') || e.code === '23505') return 'رقم الجوال مسجل مسبقاً';
     if (all.includes('Invalid login') || all.includes('invalid_credentials')) return 'اسم المستخدم أو كلمة المرور غير صحيحة';
@@ -225,6 +227,9 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
   }
 
   let lastPage = null;
+  let netDown = false;
+  window.addEventListener('online', () => { if (netDown) render(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && netDown) render(); });
   async function render() {
     if (!S.me) return;
     const { page, id } = route();
@@ -232,7 +237,17 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     const el = $('#page');
     const pages = { today: pageToday, inbox: pageInbox, offers: pageOffers, patients: pagePatients, patient: pagePatient, reports: pageReports, links: pageLinks, admin: pageAdmin };
     if (!can(page in pages ? page : 'today')) { if (can(firstPage())) { location.hash = firstPage(); return; } el.innerHTML = '<div class="empty">🔒 ما عندك صلاحية لهذي الصفحة. كلّم المدير.</div>'; return; }
-    try { await (pages[page] || pageToday)(el, id); } catch (e) { console.error(e); el.innerHTML = `<div class="empty">تعذر التحميل: ${esc(errText(e))}</div>`; }
+    // a weak phone connection: try again quietly, then offer one clear button
+    for (let i = 0; ; i++) {
+      try { await (pages[page] || pageToday)(el, id); netDown = false; break; } catch (e) {
+        console.error(e);
+        if (isNet(e) && i < 2) { await new Promise((r) => setTimeout(r, 1500 * (i + 1))); if (route().page !== page) return; continue; }
+        netDown = isNet(e);
+        el.innerHTML = `<div class="empty">${netDown ? '📶 الإنترنت ضعيف أو مقطوع' : 'تعذر التحميل: ' + esc(errText(e))}<br><button class="btn pri" id="pg-retry" style="margin-top:14px">🔄 إعادة المحاولة</button></div>`;
+        $('#pg-retry', el).onclick = () => { el.innerHTML = '<div class="empty">جاري التحميل…</div>'; render(); };
+        break;
+      }
+    }
   }
   async function updateNeed() {
     try {
@@ -833,7 +848,11 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
         $('#ad-found', m).innerHTML = found ? `✅ مريضة مسجلة: <b>${esc(nameOf(found))}</b>` : 'مريضة جديدة';
         if (found && !$('#ad-name', m).value) $('#ad-name', m).value = found.name || '';
       });
-      $('#ad-ok', m).onclick = () => guard(async () => {
+      // one save at a time: a second tap while the first is still on its way used to answer "double booking"
+      $('#ad-ok', m).onclick = async () => {
+        const b = $('#ad-ok', m); if (b.disabled) return;
+        const lbl = b.textContent; b.disabled = true; b.textContent = 'جاري الحفظ…';
+        try { await guard(async () => {
         const s = svc(sid);
         if (!s) return toast('اختاري الخدمة', true);
         if (!picked) return toast('اختاري الوقت', true);
@@ -861,7 +880,8 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
         }
         S.day = ymdOf(starts);
         if (route().page === 'today') render(); else location.hash = 'today';
-      });
+      }); } finally { if (b.isConnected) { b.disabled = false; b.textContent = lbl; } }
+      };
     });
   }
 
