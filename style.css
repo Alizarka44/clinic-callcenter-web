@@ -776,3 +776,10 @@ textarea.in { width: 100%; resize: vertical; font: inherit; line-height: 1.6; }
 .pdf-st.pp, .pdf-sum .pp { background: #ffedd5; color: #9a3412; } .pdf-st.dn, .pdf-sum .dn { background: #dcfce7; color: #166534; } .pdf-st.ns, .pdf-sum .ns { background: #e2e8f0; color: #475569; }
 .pdf-empty { text-align: center; color: #64748b; height: 80px; } .pdf-h3 { margin: 4px 0 8px; font-size: 16px; }
 .pdf-foot { position: absolute; bottom: 14px; inset-inline: 38px; text-align: center; font-size: 11px; color: #94a3b8; }
+
+/* v5.3: record a visit at any time (after closing, or a time that has passed) */
+.sq.past { cursor: pointer; }
+.sq.past:active { background: #e2e8f0; }
+.ad-other { flex-basis: 100%; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.ad-other .chip { border-style: dashed; }
+.ad-other .in { width: auto; }

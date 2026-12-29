@@ -286,6 +286,9 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     const items = [...live.map((a) => ({ m: minsOf(a.starts_at), a })), ...lockRows.map((k) => ({ m: k[0], k })), ...st.gaps.filter(([g0, g1]) => g1 - g0 >= step).map((g) => ({ m: g[0], g }))].sort((x, y) => x.m - y.m || (x.g ? 1 : -1));
     const gridOn = (S.mview || 'grid') === 'grid';
     const slotList = st.shifts.flatMap(([o, c]) => { const r = []; for (let t = o; t + step <= c; t += step) r.push(t); return r; });
+    // a visit recorded outside working hours gets its own squares, so it is never invisible on the board
+    live.forEach((a) => { const e = minsOf(a.ends_at) || 1440; for (let t = Math.floor(minsOf(a.starts_at) / step) * step; t < e; t += step) if (!slotList.includes(t)) slotList.push(t); });
+    slotList.sort((x, y) => x - y);
     const pastT = (t) => day < t0 || (isToday && t < st.nowMin);
     const hit = (a, t) => minsOf(a.starts_at) < t + step && (minsOf(a.ends_at) || 1440) > t;
     // a no-show keeps its square once its time has passed, so the day reads as it really went
@@ -303,7 +306,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
         const txt = first ? (alone && ln ? `<b>${esc(fn)}</b><b>${esc(ln)}</b>` : `<b>${esc(fn)}</b>`) : second && ln ? `<b>${esc(ln)}</b>` : '<b>…</b>';
         return `<button class="sq book st-${a.status} ${first ? '' : 'cont'} ${alone && ln ? 'two' : ''}" data-more-a="${a.id}" title="${esc(nameOf(a.contacts))}" style="--c:${svcColor(a.service_id)}">${first && sqMark[a.status] ? `<u>${sqMark[a.status]}</u>` : ''}<i>${sqTime(t)}</i>${txt}</button>`; }
       if (shutAt(t)) return `<button class="sq shut" data-sqk="${t}"><i>${sqTime(t)}</i><b>🔒</b></button>`;
-      if (pastT(t)) return `<button class="sq past" disabled><i>${sqTime(t)}</i><b>·</b></button>`;
+      if (pastT(t)) return `<button class="sq past" data-past="${at(day, hmStr(t))}"><i>${sqTime(t)}</i><b>·</b></button>`;
       return `<button class="sq free" data-free="${at(day, hmStr(t))}" data-sqk="${t}"><i>${sqTime(t)}</i><b>＋</b></button>`; }).join('')}</div></div>`).join('');
     const nBook = slotList.filter((t) => apAt(t)).length, nShut = slotList.filter((t) => !apAt(t) && shutAt(t)).length, nFree = slotList.filter((t) => !apAt(t) && !shutAt(t) && !(day < t0 || (isToday && t < st.nowMin))).length;
     const gridHtml = slotList.length ? `<div class="sq-leg"><span><i class="f"></i>فاضي ${nFree}</span><span><i class="b"></i>محجوز ${nBook}</span><span><i class="s"></i>مغلق ${nShut}</span></div><div class="sq-leg sq-leg2"><span><u class="c">★</u>مؤكد ${live.filter((a) => a.status === 'confirmed').length}</span><span><u class="d">✓</u>حضرت ${live.filter((a) => a.status === 'done').length}</span><span><u class="n">✕</u>لم تحضر ${live.filter((a) => a.status === 'no_show').length}</span><span><u class="p">⏳</u>أجّلت ${postponed.length}</span></div><div class="sq-grid">${grid}</div>` : '';
@@ -346,6 +349,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     const on = $('#m-days .on', el); if (on) { const box = $('#m-days', el); box.scrollLeft = on.offsetLeft - (box.clientWidth - on.offsetWidth) / 2; }
     $('#td-date', el).onchange = (e) => e.target.value && go(e.target.value);
     $$('[data-free]', el).forEach((b) => (b.onclick = () => (S.lockMode && b.dataset.sqk ? sqToggle(day, +b.dataset.sqk, b) : addAppt({ day, time: b.dataset.free }))));
+    $$('[data-past]', el).forEach((b) => (b.onclick = () => { if (!S.lockMode) addAppt({ day, time: b.dataset.past }); }));
     $$('[data-lock]', el).forEach((b) => (b.onclick = () => lockForm(day)));
     // a closed square opens with one tap, straight from the board
     $$('.sq.shut', el).forEach((b) => (b.onclick = () => sqToggle(day, +b.dataset.sqk, b)));
@@ -763,6 +767,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
   function addAppt({ day, time = null, appt = null, contact = null }) {
     const services = S.services.filter((s) => s.active || (appt && s.id === appt.service_id));
     let picked = time || (appt ? appt.starts_at : null);
+    let forced = !!(time && !appt && new Date(time).getTime() < Date.now()); // a time chosen on purpose outside the free list
     modal(`<h2>${appt ? 'تغيير وقت الموعد' : 'موعد جديد'}</h2>
       ${contact ? `<p class="muted">${esc(nameOf(contact))} · <span class="ltr">${esc(phoneShow(contact.phone))}</span></p>` : `
         <label class="f">المريضة</label>
@@ -817,7 +822,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
         if (sids.includes(id)) sids = sids.filter((x) => x !== id);
         else if (sids.length >= 5) return toast('أقصى عدد 5 خدمات في الموعد الواحد', true);
         else sids.push(id);
-        sid = sids[0] || null; picked = appt && sids.length ? picked : null;
+        sid = sids[0] || null; picked = sids.length ? picked : null; // the time tapped on the board stays when the service is chosen
         paintSvc(); loadTimes();
       };
       const paintSvc = () => {
@@ -830,9 +835,20 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
         const s = svc(sid); const box = $('#ad-times', m);
         if (!s || !d) { box.innerHTML = '<span class="muted">اختاري الخدمة أولاً</span>'; return; }
         const times = await freeTimes(d, totalMin(), appt && appt.id);
-        if (picked && ymdOf(picked) === d && !times.some((t) => t.getTime() === new Date(picked).getTime())) times.unshift(new Date(picked));
-        box.innerHTML = times.length ? times.map((t) => `<button class="chip ${picked && new Date(picked).getTime() === t.getTime() ? 'on' : ''}" data-t="${t.toISOString()}">${esc(t12(t))}</button>`).join('') : '<span class="muted">لا توجد أوقات فاضية في هذا اليوم</span>';
-        $$('[data-t]', box).forEach((b) => (b.onclick = () => { picked = b.dataset.t; $$('[data-t]', box).forEach((x) => x.classList.toggle('on', x === b)); }));
+        const inList = picked && times.some((t) => t.getTime() === new Date(picked).getTime());
+        if (picked && !inList && ((!appt && !forced) || (forced && ymdOf(picked) !== d))) picked = null; // the tapped square does not fit this service or day
+        if (picked && ymdOf(picked) === d && !inList) times.unshift(new Date(picked));
+        box.innerHTML = (times.length ? times.map((t) => `<button class="chip ${picked && new Date(picked).getTime() === t.getTime() ? 'on' : ''}" data-t="${t.toISOString()}">${esc(t12(t))}</button>`).join('') : '<span class="muted">لا توجد أوقات فاضية في هذا اليوم</span>')
+          + `<div class="ad-other"><button type="button" class="chip" id="ad-other">⏱ وقت آخر (خارج الدوام أو وقت فات)</button><input type="time" class="in" id="ad-otime" hidden></div>`;
+        const ot = $('#ad-otime', box);
+        const setOther = () => { if (!ot.value) return; picked = at(d, ot.value); forced = true; $$('[data-t]', box).forEach((x) => x.classList.toggle('on', false)); $('#ad-other', box).classList.toggle('on', true); };
+        $$('[data-t]', box).forEach((b) => (b.onclick = () => { picked = b.dataset.t; $$('[data-t]', box).forEach((x) => x.classList.toggle('on', x === b)); $('#ad-other', box).classList.toggle('on', false); }));
+        $('#ad-other', box).onclick = () => {
+          ot.hidden = false;
+          if (!ot.value) { const n = new Date(Date.now() + 3 * 3600000); const mm = Math.floor(n.getUTCMinutes() / 10) * 10; ot.value = `${String(n.getUTCHours()).padStart(2, '0')}:${String(mm).padStart(2, '0')}`; }
+          setOther();
+        };
+        ot.onchange = ot.oninput = setOther;
       }
       $$('#ad-svc .chip', m).forEach((b) => (b.onclick = () => pickSvc(b.dataset.s)));
       const markDq = () => $$('[data-dq]', m).forEach((b) => b.classList.toggle('on', b.dataset.dq === $('#ad-day', m).value));
