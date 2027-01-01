@@ -1383,7 +1383,20 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
   const pdfHead = (title, sub) => `<div class="pdf-head"><img src="clinic-logo.jpg" alt=""><div><h1>${esc(S.settings.clinic_name || 'العيادة')}</h1><h2>${esc(title)}</h2><p>${esc(sub)}</p></div></div>`;
   const chunk = (arr, n) => { const r = []; for (let i = 0; i < arr.length; i += n) r.push(arr.slice(i, i + n)); return r.length ? r : [[]]; };
   const stPrint = (a) => (a.status === 'cancelled' ? (a.cancelled_by === 'postponed' ? ['مؤجل', 'pp'] : ['ملغي', 'cx']) : a.status === 'booked' ? ['لم يتم الرد', 'nr'] : a.status === 'confirmed' ? ['مؤكد', 'cf'] : a.status === 'done' ? ['حضرت', 'dn'] : a.status === 'no_show' ? ['لم تحضر', 'ns'] : [APPT[a.status] || a.status, 'cf']);
+  // the list can be printed without the phone numbers (to hang it up or pass it on)
   async function printDay(day) {
+    const withPhone = await new Promise((res) => {
+      modal(`<h2>🖨️ طباعة مواعيد اليوم</h2><p class="muted">اختاري شكل القائمة</p>
+        <div class="acts" style="flex-direction:column;gap:10px"><button class="btn pri" id="pd-no">بدون رقم الجوال</button><button class="btn" id="pd-yes">مع رقم الجوال</button></div>`,
+        (m, close) => {
+          let done = false; const end = (v) => { if (done) return; done = true; res(v); };
+          $('#pd-no', m).onclick = () => { end(false); close(); };
+          $('#pd-yes', m).onclick = () => { end(true); close(); };
+          $$('[data-close]', m).forEach((b) => b.addEventListener('click', () => end(null)));
+          new MutationObserver((_, o) => { if (!m.isConnected) { o.disconnect(); end(null); } }).observe(document.body, { childList: true, subtree: true });
+        });
+    });
+    if (withPhone === null) return;
     toast('جاري تجهيز الملف…');
     await guard(async () => {
       const rows = noLogs(await api.rows('appointments', { select: '*, contacts(id,name,wa_name,phone)', gte: { starts_at: dayStart(day) }, lt: { starts_at: dayStart(addDays(day, 1)) }, order: ['starts_at'] }));
@@ -1391,8 +1404,8 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
       const sum = `<div class="pdf-sum"><span>الكل <b>${rows.length}</b></span><span class="cf">مؤكد <b>${n('cf')}</b></span><span class="nr">لم يتم الرد <b>${n('nr')}</b></span><span class="cx">ملغي <b>${n('cx')}</b></span><span class="pp">مؤجل <b>${n('pp')}</b></span><span class="dn">حضرت <b>${n('dn')}</b></span><span class="ns">لم تحضر <b>${n('ns')}</b></span></div>`;
       const parts = chunk(rows, 22);
       const pages = parts.map((part, pi) => `${pdfHead('مواعيد اليوم', fDate.format(new Date(at(day, '12:00'))) + ' ' + day.slice(0, 4))}${pi ? '' : sum}
-        <table class="pdf-t"><thead><tr><th>#</th><th>الوقت</th><th>الاسم</th><th>الجوال</th><th>الخدمة</th><th>حالة الحجز</th></tr></thead><tbody>
-        ${part.map((a, i) => { const [l, k] = stPrint(a); return `<tr class="${k}"><td>${pi * 22 + i + 1}</td><td class="nw">${esc(t12(a.starts_at))}</td><td><b>${esc(nameOf(a.contacts))}</b></td><td class="nw"><span dir="ltr">${esc(phoneShow((a.contacts || {}).phone))}</span></td><td>${esc((svcOf(a) || {}).name || '')}</td><td><span class="pdf-st ${k}">${l}</span></td></tr>`; }).join('') || '<tr><td colspan="6" class="pdf-empty">لا توجد مواعيد في هذا اليوم</td></tr>'}
+        <table class="pdf-t"><thead><tr><th>#</th><th>الوقت</th><th>الاسم</th>${withPhone ? '<th>الجوال</th>' : ''}<th>الخدمة</th><th>حالة الحجز</th></tr></thead><tbody>
+        ${part.map((a, i) => { const [l, k] = stPrint(a); return `<tr class="${k}"><td>${pi * 22 + i + 1}</td><td class="nw">${esc(t12(a.starts_at))}</td><td><b>${esc(nameOf(a.contacts))}</b></td>${withPhone ? `<td class="nw"><span dir="ltr">${esc(phoneShow((a.contacts || {}).phone))}</span></td>` : ''}<td>${esc((svcOf(a) || {}).name || '')}</td><td><span class="pdf-st ${k}">${l}</span></td></tr>`; }).join('') || `<tr><td colspan="${withPhone ? 6 : 5}" class="pdf-empty">لا توجد مواعيد في هذا اليوم</td></tr>`}
         </tbody></table>`);
       await deliverPdf(await makePdf(pages), `appointments-${day}.pdf`);
     });
