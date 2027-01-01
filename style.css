@@ -783,3 +783,6 @@ textarea.in { width: 100%; resize: vertical; font: inherit; line-height: 1.6; }
 .ad-other { flex-basis: 100%; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
 .ad-other .chip { border-style: dashed; }
 .ad-other .in { width: auto; }
+
+/* the app version, always in sight on the first screen */
+.m-hero .m-ver { margin-inline-start: 6px; opacity: .85; font-weight: 700; direction: rtl; }

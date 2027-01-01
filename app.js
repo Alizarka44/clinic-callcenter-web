@@ -326,7 +326,7 @@ const LOGO_URL = 'https://alizarka44.github.io/clinic-callcenter-web/clinic-logo
     const title = isToday ? 'اليوم' : dayName(day);
     el.innerHTML = `<div class="m-home">
       <div class="m-hero"><i class="m-blob b1"></i><i class="m-blob b2"></i>
-        <div class="m-hr"><div class="grow"><span class="m-tag">${esc(title)}</span><h1>${esc(fDate.format(new Date(at(day, '12:00'))))}</h1>
+        <div class="m-hr"><div class="grow"><span class="m-tag">${esc(title)}</span><span class="m-tag m-ver">نسخة ${esc(window.CLINIC_VERSION || '')}</span><h1>${esc(fDate.format(new Date(at(day, '12:00'))))}</h1>
           <p>${st.closed ? '🌿 العيادة مغلقة' : next ? `⏭️ الجاية: <b>${esc(nameOf(next.contacts))}</b> · ${esc(t12(next.starts_at))}` : live.length ? (left ? `${left} موعد باقي` : '✅ خلصت مواعيد اليوم') : 'ما فيه مواعيد'}${waiting.length ? ` · 🔔 ${waiting.length} انتظار` : ''}</p></div>
           <div class="ring" style="--p:${st.fill}"><div><b>${st.fill}%</b><small>امتلاء</small></div></div></div>
         <div class="m-k"><div><b>${live.length}</b><small>موعد</small></div><div><b>${left}</b><small>باقي</small></div><div><b>${st.closed ? '—' : durTxt(st.gaps.reduce((t, [g0, g1]) => t + g1 - g0, 0)).replace(/ (س|د)/g, '$1')}</b><small>فاضي</small></div>
